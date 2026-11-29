@@ -5,6 +5,7 @@
  *       2026-11-27 规划请求的头部提示词、预设、流式、附带角色信息与请求记录
  *       2026-11-27 主生成还要求酒馆正处于生成中
  *       2026-11-28 发送拦截与 swipe、规划块里的 ERA 标签、规划提示词不重复
+ *       2026-11-29 酒馆助手 generate() 发起的生成运行条目过滤器
  */
 // 运行方式: node --test tests/era_plan.test.cjs
 const assert = require('node:assert/strict');
@@ -390,6 +391,212 @@ test('回归：主生成的条目过滤器只在主生成期间运行；[era_pla
     assert.deepEqual(plain(await load()), [2], type);
   }
   assert.equal(calls, 8);
+});
+
+/** 酒馆助手 generate() 相关测试用的环境：一个替换、一个排除的过滤器。should_silence 的 generate() 不置 body.dataset.generating。 */
+async function script_env(options) {
+  const env = await setup(options);
+  const { addEntryFilter } = env.load('extra/entry_filter');
+  const seen = [];
+  addEntryFilter('测试.替换', (entry, ctx) => {
+    seen.push(ctx.purpose);
+    return entry.name === '动态' ? `生命 ${ctx.stat.敌人.生命}` : entry.name === '排除' ? false : undefined;
+  });
+  const controller = env.load('extra/controller');
+  const load = async () => {
+    const lores = lore_of([
+      { uid: 1, comment: '动态', content: '旧', disable: true, constant: false, world: '主书' },
+      { uid: 2, comment: '排除', content: 'x', disable: false, world: '主书' },
+      { uid: 3, comment: '[era_plan]检定', content: '规划', world: '主书' },
+    ]);
+    await controller.filterLores(lores);
+    return plain(lores.characterLore.map(item => `${item.uid}:${item.content}`));
+  };
+  // 照酒馆助手 4.12 的参数位置发出事件（src/function/generate/index.ts 与 responseGenerator.ts）
+  const handlers = {};
+  controller.trackScriptGenerations((event, listener) => (handlers[event] ??= []).push(listener));
+  const emit = (event, ...args) => (handlers[event] ?? []).forEach(listener => listener(...args));
+  const ev = {
+    requested: (id, kind) => emit('js_generation_requested', id, kind, {}),
+    started: id => emit('js_generation_started', id),
+    ended: id => emit('js_generation_ended', '回复文本', id, undefined),
+    stopped: id => emit('GENERATION_STOPPED', id),
+  };
+  return { env, controller, load, ev, seen };
+}
+
+const FILTERED = ['1:生命 10'];
+const UNTOUCHED = ['1:旧', '2:x'];
+
+test('酒馆助手 generate() 发起的生成也运行条目过滤器，generateRaw() 的不运行；按请求先后与世界书加载配对', async () => {
+  const { load, ev, seen } = await script_env();
+  // 没有请求时（预加载等）不运行
+  assert.deepEqual(await load(), UNTOUCHED);
+  // generate()：它的那次加载运行，用完即止
+  ev.requested('g1', 'generate');
+  assert.deepEqual(await load(), FILTERED);
+  assert.deepEqual(await load(), UNTOUCHED, '配对用掉之后的加载不算');
+  // generateRaw()（旁路请求、ERA 自己的分步更新和规划）不运行
+  ev.requested('r1', 'generateRaw');
+  assert.deepEqual(await load(), UNTOUCHED);
+  // 两种同时发起：按先后配对
+  ev.requested('r2', 'generateRaw');
+  ev.requested('g2', 'generate');
+  assert.deepEqual(await load(), UNTOUCHED, '先发起的 generateRaw');
+  assert.deepEqual(await load(), FILTERED, '后发起的 generate');
+  // 开始生成、结束之后不再配对（正常情况下这时世界书早已加载过）
+  ev.requested('g3', 'generate');
+  ev.started('g3');
+  assert.deepEqual(await load(), UNTOUCHED);
+  ev.requested('g4', 'generate');
+  ev.ended('g4');
+  assert.deepEqual(await load(), UNTOUCHED);
+  // 同一个 ID 只记一次
+  ev.requested('g5', 'generate');
+  ev.requested('g5', 'generate');
+  assert.deepEqual(await load(), FILTERED);
+  assert.deepEqual(await load(), UNTOUCHED);
+  assert.ok(seen.length > 0 && seen.every(p => p === 'main'));
+});
+
+test('generate() 配对：被停止的请求留着位置、不再运行过滤器；出错的请求不留后患；超时丢弃', async () => {
+  const { env, controller, load, ev } = await script_env();
+  // 停止（酒馆助手的停止带 ID）后它照样加载一次世界书：用掉自己的位置，后面的请求不错位
+  ev.requested('g1', 'generate');
+  ev.requested('g2', 'generate');
+  ev.stopped('g1');
+  assert.deepEqual(await load(), UNTOUCHED, '被停止的 g1');
+  assert.deepEqual(await load(), FILTERED, 'g2');
+  // 不带 ID 的停止（酒馆自己的）不影响酒馆助手的请求
+  ev.requested('g3', 'generate');
+  ev.stopped(undefined);
+  assert.deepEqual(await load(), FILTERED);
+  // 同一个 ID 正在生成时再次请求：酒馆助手直接报错、不加载世界书；那个 ID 的生成结束时一并去掉
+  ev.requested('g4', 'generate');
+  assert.deepEqual(await load(), FILTERED);
+  ev.started('g4');
+  ev.requested('g4', 'generate');
+  ev.ended('g4');
+  ev.requested('r1', 'generateRaw');
+  assert.deepEqual(await load(), UNTOUCHED, '这次加载是 r1 的');
+  // 生成开始后出错（429、超时）时酒馆助手不发结束事件：用同一个固定 ID 的下一回合照常运行过滤器
+  ev.requested('fixed', 'generate');
+  assert.deepEqual(await load(), FILTERED);
+  ev.started('fixed');
+  ev.requested('fixed', 'generate');
+  assert.deepEqual(await load(), FILTERED, '下一回合');
+  // 出错时酒馆助手不发事件：超过时限的请求不再配对（源码运行在测试宿主的上下文里，改那里的 Date）
+  const ctxDate = require('node:vm').runInContext('Date', env.host.context);
+  const realNow = ctxDate.now;
+  ev.requested('g5', 'generate');
+  ctxDate.now = () => realNow.call(ctxDate) + controller.SCRIPT_GENERATION_PAIR_MS + 1;
+  try {
+    assert.deepEqual(await load(), UNTOUCHED);
+  } finally {
+    ctxDate.now = realNow;
+  }
+});
+
+test('generate() 配对：酒馆自己的生成（剧情、quiet、统计 token 的 dry run）的世界书加载不拿走酒馆助手的请求', async () => {
+  // 酒馆页面：非 dry run 的生成进入生成状态（deactivateSendButtons）后才加载世界书
+  const dataset = {};
+  let textarea = '';
+  const { env, controller, load, ev } = await script_env({
+    globals: { window: { document: { body: { dataset } } }, $: () => ({ val: () => textarea }) },
+  });
+  // 酒馆助手加载世界书时，临时提示词 TEMP_USER_MESSAGE 是玩家输入；加载完清空
+  const st = env.host.context.SillyTavern;
+  const scriptLoad = async () => {
+    st.extensionPrompts = { TEMP_USER_MESSAGE: { value: '玩家输入' } };
+    try {
+      return await load();
+    } finally {
+      st.extensionPrompts = { TEMP_USER_MESSAGE: { value: '' } };
+    }
+  };
+  const tavern = (type, dryRun) => {
+    controller.noteGenerationStarted(type, dryRun);
+    if (!dryRun) dataset.generating = 'true';
+  };
+  const tavernDone = () => {
+    delete dataset.generating;
+    controller.noteGenerationEnded();
+  };
+  for (const [type, dryRun] of [
+    ['normal', true],
+    ['quiet', false],
+  ]) {
+    // 酒馆的加载先到
+    ev.requested('g-' + type, 'generate');
+    tavern(type, dryRun);
+    assert.deepEqual(await load(), UNTOUCHED, `${type} 的加载`);
+    assert.deepEqual(await scriptLoad(), FILTERED, 'generate() 自己的加载');
+    tavernDone();
+    // 酒馆助手的加载先到：这时还分不清，按酒馆助手的请求决定，请求留到下一次；
+    // 于是紧接着的那次酒馆加载也被过滤（dry run 只统计 token；与剧情回合重叠的 quiet 生成少见）
+    ev.requested('h-' + type, 'generate');
+    tavern(type, dryRun);
+    assert.deepEqual(await scriptLoad(), FILTERED, 'generate() 自己的加载');
+    assert.deepEqual(await load(), FILTERED, `${type} 的加载`);
+    tavernDone();
+    assert.deepEqual(await load(), UNTOUCHED, '之后的加载');
+  }
+  // 酒馆的加载落在酒馆助手设上临时提示词、还没加载世界书的那段时间里：分不清是哪一次，
+  // 按酒馆助手的请求决定（这次 dry run 也被过滤，只影响统计 token），请求留给酒馆助手自己的加载
+  for (const [id, kind, expected] of [
+    ['i-story', 'generate', FILTERED],
+    ['i-raw', 'generateRaw', UNTOUCHED],
+  ]) {
+    ev.requested(id, kind);
+    controller.noteGenerationStarted('normal', true);
+    assert.deepEqual(await scriptLoad(), expected, `${kind}：dry run 的加载`);
+    assert.deepEqual(await scriptLoad(), expected, `${kind}：自己的加载`);
+    assert.deepEqual(await load(), UNTOUCHED, `${kind}：之后的加载`);
+  }
+  // 玩家输入为空的 generate()：临时提示词是空的，没有酒馆的生成时按先后配对
+  ev.requested('g-empty', 'generate');
+  assert.deepEqual(await load(), FILTERED);
+  // 输入框里是斜杠命令时的 dry run（统计 token）也加载世界书，照样归酒馆
+  textarea = '/echo 1';
+  ev.requested('g-dry-cmd', 'generate');
+  controller.noteGenerationStarted('normal', true);
+  assert.deepEqual(await load(), UNTOUCHED, 'dry run 的加载');
+  assert.deepEqual(await load(), FILTERED, 'generate() 自己的加载');
+  textarea = '';
+  // 非 dry run 的生成提前返回（群聊外层、没有连接后端），没有进入生成状态：它的记录作废
+  ev.requested('g-early', 'generate');
+  controller.noteGenerationStarted('normal', false);
+  assert.deepEqual(await load(), FILTERED);
+  // 酒馆的剧情生成进行中多加载一次世界书（向量扩展）：多出来的加载也归酒馆，不拿走酒馆助手的请求。
+  // 玩家输入为空的 generate() 认不出临时提示词，它的加载在主生成结束之后才到
+  ev.requested('g-vec', 'generate');
+  tavern('normal', false);
+  assert.deepEqual(await load(), FILTERED, '主生成的加载（主生成照常运行过滤器）');
+  assert.deepEqual(await load(), FILTERED, '主生成多出来的加载');
+  tavernDone();
+  assert.deepEqual(await load(), FILTERED, 'generate() 自己的加载');
+  assert.deepEqual(await load(), UNTOUCHED, 'g-vec 已经用掉');
+});
+
+test('酒馆自己的剧情生成进行时，世界书加载属于它；酒馆助手的请求留给自己的加载', async () => {
+  const dataset = {};
+  const { controller, load, ev } = await script_env({ globals: { window: { document: { body: { dataset } } } } });
+  ev.requested('r1', 'generateRaw');
+  controller.noteGenerationStarted('normal', false);
+  dataset.generating = 'true';
+  assert.deepEqual(await load(), FILTERED, '酒馆的主生成');
+  delete dataset.generating;
+  controller.noteGenerationEnded();
+  assert.deepEqual(await load(), UNTOUCHED, 'r1 自己的加载');
+});
+
+test('Era.features：酒馆助手有 js_generation_requested（4.10.0 起）时才报告 generateFilters', async () => {
+  const without = await setup();
+  assert.equal(without.load('api/global').Era.features.includes('generateFilters'), false);
+  const withEvent = await setup({
+    globals: { iframe_events: { GENERATION_REQUESTED: 'js_generation_requested' } },
+  });
+  assert.equal(withEvent.load('api/global').Era.features.includes('generateFilters'), true);
 });
 
 test('回归：主生成强制纳入时关闭概率；带粘性或冷却的条目不改写，只能排除', async () => {

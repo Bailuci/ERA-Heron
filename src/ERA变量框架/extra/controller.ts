@@ -10,6 +10,7 @@
  *       2026-11-28 新增 runExtraAuto、getExtraSwitches、planInjectionOf
  *       2026-11-28 runExtraAuto 先看开关再看 MK
  *       2026-11-28 超时后原请求的失败不再成为未处理的 rejection
+ *       2026-11-29 酒馆助手 generate() 发起的生成也运行条目过滤器（generateRaw 不运行）
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -729,8 +730,9 @@ const hasPending = (): boolean => {
  * 正在进行的主生成（玩家触发的、非 dry run 的剧情生成）。由酒馆的 `GENERATION_STARTED` 置上，
  * `GENERATION_ENDED` / `GENERATION_STOPPED` 清除。
  * 世界书加载（`WORLDINFO_ENTRIES_LOADED`）也会由 dry run（统计 token）、quiet 生成、切换聊天时的预加载、
- * 酒馆助手的 generate / generateRaw（含 ERA 自己的分步更新和规划请求）触发，这些都不是主生成：
- * 酒馆助手的生成不发出酒馆的 `GENERATION_STARTED`，不会置上标记。
+ * 酒馆助手的 generate / generateRaw（含 ERA 自己的分步更新和规划请求）触发，这些都不是这个标记管的：
+ * 酒馆助手的生成不发出酒馆的 `GENERATION_STARTED`，不会置上标记。其中 `generate()` 的那次加载另由
+ * `scriptGenerations` 认作主生成（2.0.8 起）。
  *
  * 酒馆的 `Generate` 发出 `GENERATION_STARTED` 后可能提前返回（输入框是斜杠命令、没有连接后端等），
  * 这时既不发 `GENERATION_ENDED` 也不发 `GENERATION_STOPPED`，标记会留下来。因此：输入框是斜杠命令时不置标记；
@@ -772,8 +774,10 @@ export function isTavernGenerating(): boolean {
 
 /** 酒馆的 `GENERATION_STARTED`：只有非 dry run 的剧情生成算主生成；输入框是斜杠命令的普通发送不算。 */
 export function noteGenerationStarted(type: string, dryRun: boolean): void {
+  // 斜杠命令在加载世界书之前就返回了；其余生成接下来加载一次世界书。dry run 不处理斜杠命令，总会加载
+  const command = !dryRun && type === 'normal' && readSendTextarea().trim().startsWith('/');
+  if (!command) noteTavernLoadPending(dryRun);
   if (dryRun) return;
-  const command = type === 'normal' && readSendTextarea().trim().startsWith('/');
   mainGeneration = STORY_TYPES.includes(type) && !command ? { type, at: Date.now() } : null;
   pendingPlanInjection = mainGeneration && { at: mainGeneration.at };
 }
@@ -787,10 +791,135 @@ export function noteGenerationEnded(generationId?: unknown): void {
   if (typeof generationId === 'string') return;
   mainGeneration = null;
   pendingPlanInjection = null;
+  tavernLoads = [];
 }
 
 /** 当前是否处在主生成中：有标记，并且酒馆正处于生成中。 */
 export const isMainGenerating = (): boolean => mainGeneration !== null && isTavernGenerating();
+
+/**
+ * 酒馆助手发起、还没加载世界书的生成（2.0.8 起，需要酒馆助手 4.10.0 以上）。同层前端用 `generate()` 发起剧情回合，
+ * 酒馆不发 `GENERATION_STARTED`，按上面的标记不算主生成，条目过滤器以前因此不运行。
+ *
+ * 酒馆助手的 `generate()` / `generateRaw()` 都先发 `js_generation_requested`（带生成 ID 和是哪一种），
+ * 接着组装提示词时正好加载一次世界书，之后才发 `js_generation_started`。按请求的先后与世界书加载配对：
+ * `generate()`（带预设的剧情生成）的那次加载运行条目过滤器；`generateRaw()`（不进正文的旁路请求，
+ * 也包括 ERA 自己的分步更新和规划请求）的不运行。
+ *
+ * 世界书加载的事件不带来源，配对时要排除别人的加载：
+ * - 酒馆助手在加载世界书前把玩家输入设成临时提示词 `TEMP_USER_MESSAGE`，加载完马上清掉。加载时它有内容，
+ *   就是酒馆助手自己的那次（见 `takeLoadOwner`）；
+ * - 酒馆自己的生成（剧情、quiet、统计 token 的 dry run）都先发 `GENERATION_STARTED` 再加载一次世界书，
+ *   记在 `tavernLoads` 里。没有临时提示词的加载先归它们，不拿走酒馆助手的请求；酒馆的剧情生成进行中时
+ *   （例如向量扩展让它多加载一次世界书）也归酒馆。非 dry run 的生成提前返回（群聊外层、没有连接后端）时
+ *   不会进入生成状态，这时它们的记录作废；
+ * - 被停止的请求照样会加载世界书，保留它的位置，只是不再运行过滤器；
+ * - 请求在加载世界书之前出错（包括同一个 ID 正在生成时再次请求）时酒馆助手不发事件，
+ *   按时限丢弃，同 ID 的生成结束时也一并去掉。
+ */
+interface ScriptGeneration {
+  id: string;
+  /** 是 `generate()` 发起的，并且没有被停止。 */
+  story: boolean;
+  at: number;
+}
+let scriptGenerations: ScriptGeneration[] = [];
+
+/** 酒馆自己发出 `GENERATION_STARTED`、还没加载世界书的生成。 */
+let tavernLoads: { at: number; dryRun: boolean }[] = [];
+
+/**
+ * 发起之后超过这么久还没加载世界书的请求不再配对。两者之间只有处理输入和 `GENERATION_AFTER_COMMANDS`
+ * 的监听器（提示词模板扩展的 EJS 等），正常不过几秒。
+ */
+export const SCRIPT_GENERATION_PAIR_MS = 15_000;
+
+const prunePending = (): void => {
+  const now = Date.now();
+  scriptGenerations = scriptGenerations.filter(item => now - item.at <= SCRIPT_GENERATION_PAIR_MS);
+  tavernLoads = tavernLoads.filter(item => now - item.at <= SCRIPT_GENERATION_PAIR_MS);
+};
+
+/** 酒馆助手的 `js_generation_requested`：`kind` 是 `'generate'` 或 `'generateRaw'`。 */
+export function noteScriptGenerationRequested(generationId: unknown, kind: unknown): void {
+  if (typeof generationId !== 'string' || !generationId) return;
+  prunePending();
+  scriptGenerations = scriptGenerations.filter(item => item.id !== generationId);
+  scriptGenerations.push({ id: generationId, story: kind === 'generate', at: Date.now() });
+}
+
+/** 酒馆助手的 `js_generation_started`：世界书已经加载过了。 */
+export function noteScriptGenerationStarted(generationId: unknown): void {
+  if (typeof generationId !== 'string') return;
+  scriptGenerations = scriptGenerations.filter(item => item.id !== generationId);
+}
+
+/** 酒馆助手的 `js_generation_ended`。 */
+export function noteScriptGenerationEnded(generationId: unknown): void {
+  if (typeof generationId !== 'string') return;
+  scriptGenerations = scriptGenerations.filter(item => item.id !== generationId);
+}
+
+/**
+ * 带生成 ID 的 `GENERATION_STOPPED`：还没加载世界书的请求照样会加载一次，留着它的位置，只是不再运行过滤器。
+ */
+export function noteScriptGenerationStopped(generationId: unknown): void {
+  if (typeof generationId !== 'string') return;
+  for (const item of scriptGenerations) if (item.id === generationId) item.story = false;
+}
+
+/** 酒馆自己的 `GENERATION_STARTED`（任何类型，含 dry run）：接下来的一次世界书加载归它。 */
+function noteTavernLoadPending(dryRun: boolean): void {
+  prunePending();
+  tavernLoads.push({ at: Date.now(), dryRun });
+}
+
+/** 酒馆助手正在为自己的生成加载世界书：它的临时提示词 `TEMP_USER_MESSAGE` 有内容。 */
+function isScriptLoading(): boolean {
+  try {
+    const value = (SillyTavern as any).extensionPrompts?.TEMP_USER_MESSAGE?.value;
+    return typeof value === 'string' && value.trim() !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 这次世界书加载是谁的：`'tavern'` 是酒馆自己的生成，否则是酒馆助手的某个请求（没有时为 `null`）。
+ * 酒馆助手的临时提示词有内容时一定是它的；没有内容时先归酒馆自己的生成，再按先后给酒馆助手
+ * （玩家输入为空的 `generate()` 设的临时提示词也是空的）。
+ */
+function takeLoadOwner(): 'tavern' | ScriptGeneration | null {
+  prunePending();
+  // 非 dry run 的生成在加载世界书之前一定进入生成状态；不在生成中说明它提前返回了，不会再加载
+  if (!isTavernGenerating()) tavernLoads = tavernLoads.filter(item => item.dryRun);
+  if (scriptGenerations.length > 0 && isScriptLoading()) {
+    // 酒馆助手设上临时提示词之后、加载世界书之前还要等几次（逐条读扩展提示词），酒馆自己的生成（例如 dry run）
+    // 可能正好在这时加载。分不清是哪一次：按酒馆助手的请求决定，只用掉酒馆的记录，请求留给下一次
+    if (tavernLoads.shift() !== undefined) return { ...scriptGenerations[0] };
+    return scriptGenerations.shift()!;
+  }
+  if (tavernLoads.shift() !== undefined || isMainGenerating()) return 'tavern';
+  return scriptGenerations.shift() ?? null;
+}
+
+/**
+ * 监听酒馆助手的生成事件。事件名用字面量：较早的酒馆助手没有 `iframe_events.GENERATION_REQUESTED`。
+ * 参数位置：`js_generation_requested(id, kind, config)`、`js_generation_started(id)`、
+ * `js_generation_ended(text, id, reasoning)`、`GENERATION_STOPPED(id)`（酒馆自己的停止不带 ID）。
+ */
+export function trackScriptGenerations(on: (event: string, listener: (...args: any[]) => void) => void): void {
+  on('js_generation_requested', (id: unknown, kind: unknown) => noteScriptGenerationRequested(id, kind));
+  on('js_generation_started', (id: unknown) => noteScriptGenerationStarted(id));
+  on('js_generation_ended', (_text: unknown, id: unknown) => noteScriptGenerationEnded(id));
+  on(tavern_events.GENERATION_STOPPED, (id?: unknown) => noteScriptGenerationStopped(id));
+}
+
+/** 切换聊天：上一个聊天里的请求都不再配对。 */
+function resetScriptGenerations(): void {
+  scriptGenerations = [];
+  tavernLoads = [];
+}
 
 /**
  * 酒馆的 `GENERATION_AFTER_COMMANDS`：只在紧随主生成的 `GENERATION_STARTED` 之后注入规划摘要，配对一次即失效。
@@ -817,10 +946,24 @@ export function removePlanInjection(generationId?: unknown): void {
  * 每一次世界书加载：移除只发给其他模型的条目——开启额外模型时移除 `[era_update]` 条目，`[era_plan]` 条目总是移除
  * （1.8 起，它们只发给规划模型）。这些模型的提示词由 ERA 自行组织。
  * 条目过滤器只在主生成期间运行（也只有这时等待同步），其余加载不运行、不等待。
+ * 主生成指酒馆的剧情生成，以及酒馆助手 `generate()` 发起的生成（2.0.8 起，见 `noteScriptGenerationRequested`）。
  */
 export async function filterLores(lores: Record<string, any[]>): Promise<void> {
   removeOtherModelEntries(lores);
-  if (!isMainGenerating()) return;
+  const pending = {
+    script: scriptGenerations.map(item => item.id),
+    tavern: tavernLoads.length,
+    temp: isScriptLoading(),
+  };
+  const owner = takeLoadOwner();
+  logger.debug('filterLores', '世界书加载', {
+    owner: owner === 'tavern' ? 'tavern' : (owner?.id ?? null),
+    story: owner !== 'tavern' && !!owner?.story,
+    main: isMainGenerating(),
+    pending,
+  });
+  // 酒馆自己的生成（剧情、quiet、dry run）的加载只看它是不是主生成，不拿走酒馆助手的请求
+  if (!isMainGenerating() && (owner === 'tavern' || !owner?.story)) return;
   await applyMainEntryFilters(lores);
 }
 
@@ -972,6 +1115,9 @@ $(() => {
   eventOn(tavern_events.GENERATION_ENDED, () => noteGenerationEnded());
   eventOn(tavern_events.GENERATION_STOPPED, ((id?: unknown) => noteGenerationEnded(id)) as any);
 
+  // 酒馆助手的 generate() / generateRaw()
+  trackScriptGenerations((event, listener) => eventOn(event as any, listener as any));
+
   eventOn(tavern_events.MESSAGE_DELETED, (length: number) => {
     for (const message_id of [...waiting]) if (message_id >= Number(length)) waiting.delete(message_id);
     abortDeadJobs();
@@ -985,6 +1131,7 @@ $(() => {
     chatEpoch++;
     mainGeneration = null;
     pendingPlanInjection = null;
+    resetScriptGenerations();
     waiting.clear();
     pendingSync.clear();
     lastRun = null;

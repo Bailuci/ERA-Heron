@@ -12,6 +12,7 @@
  *       2026-11-28 注册工具、公式函数后请求重算出错时仍返回注销函数
  *       2026-11-28 registerSchema 无效时返回空的注销函数；Era.extra.plan 先等分步更新；整理注释
  *       2026-11-28 simulate、checkSchema、extra.run、extra.abort 接受楼层号、MK 或对象
+ *       2026-11-29 registerEntryFilter 的说明：generate() 发起的生成也算主生成；酒馆助手有 js_generation_requested 时才报告 generateFilters
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -162,7 +163,21 @@ function copyOptions(options: unknown): Omit<CommitDetail, 'operations'> {
   }
 }
 
-const FEATURES: readonly string[] = Object.freeze([...ERA_FEATURES]);
+/**
+ * 酒馆助手是否会发出 `js_generation_requested`（4.10.0 起）。没有这个事件时 `generate()` 发起的生成认不出来，
+ * 不能报告 `generateFilters`，否则照着它判断的前端会停止自己注入条目，结果条目谁都不发。
+ */
+function hasGenerationRequestedEvent(): boolean {
+  try {
+    return typeof (globalThis as any).iframe_events?.GENERATION_REQUESTED === 'string';
+  } catch {
+    return false;
+  }
+}
+
+const FEATURES: readonly string[] = Object.freeze(
+  ERA_FEATURES.filter(feature => feature !== 'generateFilters' || hasGenerationRequestedEvent()),
+);
 
 /** 按楼层号、MK 或 `{ mk, message_id }` 找到当前聊天里的一楼；找不到时返回 `undefined`。 */
 function findFloor(where: FloorRef): any {
@@ -312,7 +327,7 @@ export const Era = {
 
   /**
    * 注册条目过滤器：按变量决定世界书条目发不发、发什么内容，不改世界书文件。分步更新（`ctx.purpose` 为 `extra`）按**目标楼**的状态，
-   * 正文前规划（`plan`）与主生成（`main`，1.8 起，玩家触发的剧情生成加载世界书时）按最新的状态。
+   * 正文前规划（`plan`）与主生成（`main`，1.8 起，玩家触发的剧情生成加载世界书时；2.0.8 起也包括酒馆助手 `generate()` 发起的生成，`generateRaw()` 不算）按最新的状态。
    * 在文件里的开关之前运行，返回 `true` 可以纳入文件里关闭的条目。
    * 返回 `false` 排除，`true` 纳入，字符串表示纳入并替换内容，其他值表示不表态（按文件的开关和关键字）。
    * 过滤器必须是同步的、只依赖参数的纯函数；出错或返回 Promise 时忽略它的结果并记入 `warnings`。

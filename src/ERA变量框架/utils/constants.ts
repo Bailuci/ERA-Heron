@@ -9,6 +9,7 @@
  *       2026-11-28 版本号 2.0.5
  *       2026-11-28 ERA_FEATURES 登记 hookSource；版本号 2.0.6
  *       2026-11-28 ApiOp 新增 by: body 与 ax；来源标记统一为 api；版本号 2.0.7
+ *       2026-11-29 ERA_FEATURES 登记 generateFilters；版本号 2.0.8
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -46,7 +47,7 @@
 import { z } from 'zod';
 
 /** ERA-Heron（基于 ERA 变量框架二次开发）的版本号。 */
-export const ERA_VERSION = '2.0.7';
+export const ERA_VERSION = '2.0.8';
 
 /**
  * 当前版本提供的功能，供角色卡用 `Era.features.includes(...)` 判断，参见 `Era.features`。
@@ -100,6 +101,8 @@ export const ERA_FEATURES: readonly string[] = [
   'hookSource',
   /** 表达式里的 `call(公式路径, 参数…)`：调用存成字符串变量的公式。 */
   'exprCall',
+  /** 酒馆助手 `generate()` 发起的生成也运行条目过滤器（2.0.8 起；`generateRaw()` 不运行）。酒馆助手低于 4.10.0 时不报告。 */
+  'generateFilters',
 ];
 
 /** ERA-Heron 仓库。 */

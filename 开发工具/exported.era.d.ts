@@ -15,6 +15,7 @@
  *       2026-11-28 更正钩子指令 origin / source 的说明
  *       2026-11-28 整理错位的注释
  *       2026-11-28 来源标记统一为 api；指定楼层的参数统一
+ *       2026-11-29 条目过滤器的说明：generate() 发起的生成也算主生成
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 declare namespace Era {
@@ -361,7 +362,7 @@ declare namespace Era {
     /** 目标楼的 MK */
     mk: string;
     /**
-     * 给谁选条目: `extra` 分步更新 (目标楼的状态), `plan` 正文前规划, `main` 主生成 (最新的状态).
+     * 给谁选条目: `extra` 分步更新 (目标楼的状态), `plan` 正文前规划, `main` 主生成 (最新的状态; 含酒馆助手 `generate()` 发起的生成, 2.0.8 起).
      * 只想影响其中一种时按它判断, 其余返回 `undefined`
      */
     purpose: 'extra' | 'plan' | 'main';
@@ -504,7 +505,7 @@ declare const Era: {
   hasHook: (id: string, phase?: 'before' | 'after') => boolean;
   /**
    * 注册条目过滤器: 按变量决定世界书条目发不发、发什么内容, 不改世界书文件. 分步更新按**目标楼**的状态,
-   * 正文前规划与主生成 (玩家触发的剧情生成加载世界书时) 按最新的状态; 用 `ctx.purpose` 区分.
+   * 正文前规划与主生成 (玩家触发的剧情生成, 以及酒馆助手 `generate()` 发起的生成 (2.0.8 起; `generateRaw()` 不算), 加载世界书时) 按最新的状态; 用 `ctx.purpose` 区分.
    * 主生成里纳入的条目仍受酒馆的延迟、分组和预算限制, 带粘性或冷却的条目只能排除.
    * 在文件里的开关之前运行. 必须是同步的纯函数. 同名替换, 按名字顺序调用; 返回注销函数
    * @example
