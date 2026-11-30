@@ -5,6 +5,7 @@
  *       {{ERA-issues}} 只报告主模型的指令、/era-issues 与宏共用报告、keepMessageKey 保留 <era_extra>、分步更新提示词去掉占位符、
  *       Era.features 登记、条目过滤器的重入保护、atomic 预检与写入的压缩一致、“ERA 表达式规则”是内置更新条目、seedMk 的含义；
  *       <era_extra> 区段只认闭合、不在闭合思考块里的块（思考里提到这个标签时草稿仍遮蔽、{{ERA-issues}} 不变）
+ *       2026-11-30 分步更新的“最新剧情”包括这一轮的玩家消息
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 运行方式: node --test tests/era_cross.test.cjs
@@ -498,7 +499,7 @@ test('H：分步更新的提示词去掉 AI 消息里的状态栏占位符，规
   await env.sync();
   const { text } = await run(env, [T('Edit', { 金币: 7 })], { 聊天楼层数: 3 });
   assert.equal((text[0].match(/StatusPlaceHolderImpl/g) ?? []).length, 1, '只剩用户消息里的');
-  assert.ok(text[0].includes('你花了 3 金币。\n</最新剧情>'));
+  assert.ok(text[0].includes('你花了 3 金币。\n</回复>\n</最新剧情>'));
 
   const { stripStatusPlaceholderText } = env.load('macro/placeholder');
   assert.equal(stripStatusPlaceholderText('a\n[状态]', '[状态]', true), 'a');
@@ -1026,4 +1027,103 @@ test('写入事件 × 末楼正在生成：不把指令块追加到正在输出�
   await c.sync();
   assert.equal(c.stat().金币, 16);
   assert.match(c.chat[2].swipes[0], /VariableEdit/);
+});
+
+// ============================ 最新一轮包括玩家的行动（2.0.9） ============================
+
+const latestOf = text => text.match(/<最新剧情>\n([\s\S]*?)\n<\/最新剧情>/)?.[1] ?? '';
+const earlierOf = text => text.match(/<之前的剧情>\n([\s\S]*?)\n<\/之前的剧情>/)?.[1] ?? '';
+
+test('分步更新：这一轮玩家消息里亲手做的事放进“最新剧情”，不当成已经记过的旧剧情', async () => {
+  const env = create_env();
+  env.send('assistant', `开场${T('Insert', { 金币: 10, 物品: {} })}`);
+  env.send('user', '我去集市逛了逛');
+  env.send('assistant', '集市很热闹。');
+  env.send('user', '我买下那枚戒指，藏进外套口袋');
+  env.send('assistant', '她没注意到你口袋里的小盒子。');
+  await env.sync();
+  const { text, calls } = await run(env, ['<VariableThink>无变化</VariableThink>'], { 聊天楼层数: 6 });
+  const latest = latestOf(text[0]);
+  assert.equal(
+    latest,
+    '<玩家的行动>\n我买下那枚戒指，藏进外套口袋\n</玩家的行动>\n<回复>\n她没注意到你口袋里的小盒子。\n</回复>',
+  );
+  // 更早的一轮仍在“之前的剧情”里，这一轮的玩家消息不在
+  const earlier = earlierOf(text[0]);
+  assert.ok(earlier.includes('我去集市逛了逛') && earlier.includes('集市很热闹。'));
+  assert.ok(!earlier.includes('戒指'));
+  // 开头的要求把玩家这一轮的行动算进去
+  const header = calls[0][0].content;
+  assert.match(header, /最新剧情”（玩家这一轮的行动和随后的回复）/);
+  assert.match(header, /即使回复没有复述也算发生/);
+});
+
+test('分步更新：聊天楼层数很小时这一轮也完整给出；一轮里有多条玩家消息时按顺序都给出', async () => {
+  const env = create_env();
+  env.send('assistant', `开场${T('Insert', { 金币: 10 })}`);
+  env.send('user', '第一句');
+  env.send('user', '第二句');
+  env.send('assistant', '回复');
+  await env.sync();
+  const { text } = await run(env, ['<VariableThink>无变化</VariableThink>'], { 聊天楼层数: 1 });
+  assert.equal(latestOf(text[0]), '<玩家的行动>\n第一句\n\n第二句\n</玩家的行动>\n<回复>\n回复\n</回复>');
+  assert.ok(!text[0].includes('<之前的剧情>'), '聊天楼层数只限制更早的剧情');
+});
+
+test('分步更新：没有玩家行动的楼层（开场、连续的 AI 消息）照旧只给回复', async () => {
+  const env = create_env();
+  env.send('assistant', `开场${T('Insert', { 金币: 10 })}`);
+  env.send('assistant', '旁白继续');
+  await env.sync();
+  const first = await run(env, ['<VariableThink>无变化</VariableThink>'], {}, 0);
+  assert.equal(latestOf(first.text[0]), '开场');
+  const second = await run(env, ['<VariableThink>无变化</VariableThink>'], {}, 1);
+  assert.equal(latestOf(second.text[0]), '旁白继续');
+  assert.ok(!second.text[0].includes('<玩家的行动>'));
+});
+
+test('分步更新：重新解析较早的楼层时，取的是那一楼的那一轮，不会取到之后的玩家消息', async () => {
+  const env = create_env();
+  env.send('assistant', `开场${T('Insert', { 金币: 10 })}`);
+  env.send('user', '买面包');
+  env.send('assistant', '你买了面包。');
+  env.send('user', '买牛奶');
+  env.send('assistant', '你买了牛奶。');
+  await env.sync();
+  const { text } = await run(env, ['<VariableThink>无变化</VariableThink>'], { 聊天楼层数: 6 }, 2);
+  assert.equal(latestOf(text[0]), '<玩家的行动>\n买面包\n</玩家的行动>\n<回复>\n你买了面包。\n</回复>');
+  assert.ok(!text[0].includes('牛奶'));
+});
+
+test('分步更新：这一轮玩家消息自己带的指令、挂在玩家楼上的界面写入列为已执行，规划块里的不重复列出', async () => {
+  const env = create_env();
+  env.send('assistant', `开场${T('Insert', { 金币: 10, 物品: {} })}`);
+  const plan = `\n<era_plan>\n<PlanSummary>命中</PlanSummary>\n${T('Edit', { 金币: '-=1' })}\n</era_plan>`;
+  env.send('user', `我买下戒指${T('Edit', { 金币: '-=5' })}${plan}`);
+  await env.sync();
+  await env.push_text(1, T('Insert', { 物品: { 戒指: 1 } }));
+  env.send('assistant', '她没注意到你口袋里的小盒子。');
+  await env.sync();
+  assert.equal(env.stat().金币, 4);
+  const { text } = await run(env, ['<VariableThink>无变化</VariableThink>']);
+  const executed = text[0].match(/<已执行的更新>\n([\s\S]*?)\n<\/已执行的更新>/)?.[1] ?? '';
+  assert.match(executed, /"金币":"-=5"/, '玩家消息自己带的指令');
+  assert.match(executed, /"戒指":1/, '挂在玩家楼上的界面写入');
+  assert.doesNotMatch(executed, /"金币":"-=1"/, '规划块里的指令只在本轮已结算里');
+  assert.match(text[0], /<本轮已结算>[\s\S]*"金币":"-=1"/);
+  // 开头的要求：列为已执行、已结算的不要重复
+  assert.match(text[0], /列为“本轮已结算”“已执行的更新”的[^\n]*不要重复更新/);
+});
+
+test('分步更新：选择条目用的扫描文本同样包括这一轮的玩家消息（聊天楼层数很小时也是）', async () => {
+  const keyed = entry('[era_update]戒指规则', '买戒指要扣钱', {
+    strategy: { type: 'selective', keys: ['戒指'], keys_secondary: { logic: 'and_any', keys: [] } },
+  });
+  const env = create_env({ entries: [entry('[era_update]规则', '规则内容'), keyed] });
+  env.send('assistant', `开场${T('Insert', { 金币: 10 })}`);
+  env.send('user', '我买下那枚戒指');
+  env.send('assistant', '她没注意到。');
+  await env.sync();
+  const { text } = await run(env, ['<VariableThink>无变化</VariableThink>'], { 聊天楼层数: 1 });
+  assert.ok(text[0].includes('买戒指要扣钱'), '关键字只出现在玩家消息里的条目也被选中');
 });

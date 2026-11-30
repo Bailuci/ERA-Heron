@@ -6,6 +6,7 @@
  *       2026-11-28 问题说明改用 describeIssue
  *       2026-11-28 各组的输出合在一起再试算一次
  *       2026-11-28 “已执行的更新”一并列出挂在这一楼上的旁路写入
+ *       2026-11-30 扫描文本与“已执行的更新”包括这一轮的玩家消息
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -19,10 +20,12 @@
 import { createExtraSimulator, findMessageByMk, findSwipeByMk } from '../core/simulate';
 import { Logger } from '../utils/log';
 import { describeApiOps } from '../core/api_ops';
+import { readMessageKey } from '../core/key/mk';
 import { describeIssue } from '../core/crud/diagnostics';
 import { extractCommandBlocks, extractExecutedBlocks, getMessageContent, stripExtraBlock } from '../utils/message';
+import { stripPlanBlock } from './plan_block';
 import { ExtraConfig } from './config';
-import { buildExtraPrompts, collectExtraEntries, EJS_RENDER_BUDGET_MS, getGroups } from './prompt';
+import { buildExtraPrompts, collectExtraEntries, EJS_RENDER_BUDGET_MS, getGroups, roundStart } from './prompt';
 
 const logger = new Logger();
 
@@ -213,8 +216,10 @@ export async function runExtra(
   if (!msg) return end('aborted');
   const all: any[] = getChatMessages('0-{{lastMessageId}}', { include_swipes: true }) ?? [];
   const messages = all.filter(item => item.message_id <= msg.message_id);
+  // 与发给更新模型的聊天记录一致：最近几楼，并且总是包括这一轮的玩家消息（`聊天楼层数` 只限制更早的剧情）
+  const round = roundStart(messages);
   const scanText = messages
-    .slice(-config.聊天楼层数)
+    .slice(Math.min(Math.max(0, messages.length - config.聊天楼层数), round))
     .map(item => getMessageContent(item) ?? '')
     .join('\n');
 
@@ -234,7 +239,14 @@ export async function runExtra(
   if (entries.length === 0) return end('no_entries');
   // 只列出真正执行了的指令：新聊天里思考块中的、外层标签外的指令没有执行，不能告诉模型“已经计入”
   // 界面挂在这一楼上的写入（`Era.commit`、`Era.applyText`）同样已经计入变量：一起列出，否则更新模型会照着剧情再扣一次
+  // 这一轮的玩家消息现在放在“最新剧情”里：它自己带的指令（规划块之外的）和挂在玩家楼上的界面写入也已经执行过，
+  // 同样列出，否则更新模型会把玩家的行动再记一次。规划块里的指令另由 `<本轮已结算>` 列出
+  const roundUsers = messages.slice(round, -1);
   const executed = _.compact([
+    ...roundUsers.flatMap(item => [
+      extractExecutedBlocks(stripPlanBlock(getMessageContent(item) ?? '')),
+      describeApiOps(readMessageKey(item)),
+    ]),
     extractExecutedBlocks(stripExtraBlock(getMessageContent(msg) ?? '')),
     describeApiOps(mk),
   ]).join('\n');

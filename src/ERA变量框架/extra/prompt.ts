@@ -8,6 +8,7 @@
  *       2026-11-27 上一条玩家消息带正文前规划时，告诉更新模型已经执行的规划指令并要求不要重复
  *       2026-11-28 “ERA 表达式规则”不发给规划模型
  *       2026-11-28 EJS 渲染环境带上用途
+ *       2026-11-30 这一轮的玩家消息放进“最新剧情”（玩家的行动），开头的要求相应改为玩家行动和回复都算
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -319,7 +320,9 @@ export function describeCharacterInfo(): string {
 }
 
 const buildHeader = (allowPatch: boolean, allowCall: boolean): string => `你负责根据最新一段剧情更新变量，不负责写剧情。
-- 只依据“最新剧情”中实际发生的事更新变量，更早的剧情仅供理解，其中的变化已经记录过了。
+- 只依据“最新剧情”（玩家这一轮的行动和随后的回复）中实际发生的事更新变量，更早的剧情仅供理解，其中的变化已经记录过了。
+- 玩家行动里玩家角色亲手做的事（买下、交出、付钱、收起等），只要回复没有否定，即使回复没有复述也算发生，同样要更新。
+- 下面列为“本轮已结算”“已执行的更新”的，以及结果已经体现在当前变量里的，不要重复更新。
 - 只输出 <VariableThink> 以及 <VariableInsert>、<VariableEdit>、<VariableDelete>${allowPatch ? '、<VariablePatch>' : ''}${allowCall ? '、<EraFCall>' : ''} 指令块，不要续写或复述剧情。
 - 即使下面的规则要求输出正文，也不要输出正文。
 - 如果没有任何变量需要更新，只输出 <VariableThink>无变化</VariableThink>。`;
@@ -353,7 +356,7 @@ export interface PromptInput {
   group: string;
   /** 目标楼层没有额外模型输出时的状态（转义过的），含它自己的指令和旁路写入。 */
   stat: any;
-  /** 目标楼层自己已有的指令块。 */
+  /** 已经执行过的指令块：目标楼层自己的、挂在它上面的界面写入，以及这一轮玩家消息里的（规划块之外的）。 */
   executed: string;
   config: ExtraConfig;
   /** 上一次输出及其问题；首次请求时没有。 */
@@ -376,6 +379,16 @@ export function readSettledPlan(messages: any[]): string {
     return _.compact([summary ? `结算结果：${summary}` : '', commands]).join('\n');
   }
   return '';
+}
+
+/**
+ * 目标楼（最后一条）这一轮的玩家消息的起点：从目标楼往前，到上一条 AI 消息为止。
+ * 没有玩家消息（开场、连续的 AI 消息）时就是目标楼自己的下标。
+ */
+export function roundStart(messages: any[]): number {
+  let start = messages.length - 1;
+  while (start > 0 && isUserMessage(messages[start - 1])) start--;
+  return start;
 }
 
 export function buildExtraPrompts(input: PromptInput): { role: 'system' | 'assistant' | 'user'; content: string }[] {
@@ -423,17 +436,32 @@ ${tools}
     prompts.push({ role: 'system', content: `<当前变量>\n${JSON.stringify(statWithoutMeta)}\n</当前变量>` });
   }
 
-  const recent = messages.slice(-config.聊天楼层数);
-  const earlier = recent.slice(0, -1);
+  // 最新一轮是这一轮的玩家消息加目标楼：玩家亲手做的事写在玩家消息里，回复不一定复述，
+  // 放进“之前的剧情”会被当成已经记过的旧事而漏记。`聊天楼层数` 只限制更早的剧情，这一轮总是完整给出
+  const last = messages.length - 1;
+  const start = roundStart(messages);
+  const depthOf = (index: number) => last - index;
+  const historyStart = Math.max(0, messages.length - config.聊天楼层数);
+  const earlier = messages.slice(Math.min(historyStart, start), start);
   if (earlier.length > 0) {
-    const lines = earlier.map((msg, i) => formatMessage(msg, recent.length - 1 - i)).filter(Boolean);
-    prompts.push({ role: 'user', content: `<之前的剧情>\n${lines.join('\n\n')}\n</之前的剧情>` });
+    const from = Math.min(historyStart, start);
+    const lines = earlier.map((msg, i) => formatMessage(msg, depthOf(from + i))).filter(Boolean);
+    if (lines.length > 0) {
+      prompts.push({ role: 'user', content: `<之前的剧情>\n${lines.join('\n\n')}\n</之前的剧情>` });
+    }
   }
+  const action = messages
+    .slice(start, last)
+    .map((msg, i) => formatMessage(msg, depthOf(start + i)))
+    .filter(Boolean)
+    .join('\n\n');
+  const reply = formatMessage(messages[last], 0);
+  const latest = action ? `<玩家的行动>\n${action}\n</玩家的行动>\n<回复>\n${reply}\n</回复>` : reply;
   const settled = readSettledPlan(messages);
   const tail = [
-    `<最新剧情>\n${formatMessage(recent[recent.length - 1], 0)}\n</最新剧情>`,
+    `<最新剧情>\n${latest}\n</最新剧情>`,
     settled
-      ? `<本轮已结算>\n${settled}\n</本轮已结算>\n以上结果在写这段剧情之前就已经结算，并且已经计入当前变量；最新剧情只是照着它写的。不要把这些变化再输出一遍，只更新剧情里另外发生的变化。`
+      ? `<本轮已结算>\n${settled}\n</本轮已结算>\n以上结果在写回复之前就已经结算，并且已经计入当前变量；回复只是照着它写的。不要把这些变化再输出一遍，只更新玩家行动和回复里另外发生的变化。`
       : '',
     input.executed
       ? `<已执行的更新>\n${input.executed}\n</已执行的更新>\n以上更新已经计入当前变量，不要重复，只补充遗漏的部分。`

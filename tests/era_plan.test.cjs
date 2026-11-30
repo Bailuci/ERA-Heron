@@ -6,6 +6,7 @@
  *       2026-11-27 主生成还要求酒馆正处于生成中
  *       2026-11-28 发送拦截与 swipe、规划块里的 ERA 标签、规划提示词不重复
  *       2026-11-29 酒馆助手 generate() 发起的生成运行条目过滤器
+ *       2026-11-30 带规划的这一轮玩家消息放进分步更新的“最新剧情”
  */
 // 运行方式: node --test tests/era_plan.test.cjs
 const assert = require('node:assert/strict');
@@ -201,6 +202,13 @@ test('规划块：数据隐藏正则整块隐藏；更新模型在聊天里只�
   assert.ok(tail.includes(`<本轮已结算>\n结算结果：命中\n${T('Edit', { 敌人: { 生命: 6 } })}\n</本轮已结算>`));
   assert.match(tail, /已经计入当前变量[^\n]*不要把这些变化再输出一遍/);
   assert.ok(tail.indexOf('<最新剧情>') < tail.indexOf('<本轮已结算>'));
+  // 这一轮的玩家消息在“最新剧情”的玩家行动里（带着结算摘要）；只排除已结算的部分，玩家行动里另外发生的变化照常更新
+  assert.match(
+    tail,
+    /<最新剧情>\n<玩家的行动>\n攻击\n（本轮已结算：命中）\n<\/玩家的行动>\n<回复>\n你一剑命中。\n<\/回复>/,
+  );
+  assert.match(tail, /只更新玩家行动和回复里另外发生的变化/);
+  assert.doesNotMatch(all.split('<最新剧情>')[0], /攻击/, '不在之前的剧情里');
 
   // 没有规划、规划属于更早的一轮时不出现
   assert.ok(!last(build([{ message_id: 0, role: 'assistant', mes: '开场' }])).includes('<本轮已结算>'));
