@@ -2,6 +2,7 @@
  * 修改声明（AFPL 第 2(c)(i) 条）：本文件由 Bailuci 新增。
  * 日期：2026-11-26
  * 目的：测试：面板变量编辑工作台生成的操作与 ERA 真实的 <VariablePatch> 执行结果一致
+ *       2026-12-03 读取模型列表（pickModelOptions）
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 'use strict';
@@ -198,4 +199,17 @@ test('工作台: 按类型解析输入', () => {
   assert.throws(() => wb.parseInput('{a:', 'json'), /JSON/);
   assert.equal(wb.kindOf([1]), 'json');
   assert.equal(wb.kindOf(null), 'null');
+});
+
+test('读取模型列表：跟随酒馆时取当前模型所在的那个下拉框，去重排序；读不到时为空', () => {
+  const { pickModelOptions } = create_host().load_src('ui/model_list');
+  const selects = [
+    { id: 'model_openai_select', value: 'gpt-x', options: ['gpt-x', 'gpt-y'] },
+    { id: 'model_custom_select', value: 'm2', options: ['m3', 'm2', 'm1', 'm2', ' '] },
+    { id: 'model_claude_select', value: 'm2', options: ['m2'] },
+  ];
+  assert.deepEqual([...pickModelOptions(selects, 'm2')], ['m1', 'm2', 'm3']);
+  assert.deepEqual([...pickModelOptions(selects, '不存在')], []);
+  assert.deepEqual([...pickModelOptions(selects, '')], []);
+  assert.deepEqual([...pickModelOptions([], 'm2')], []);
 });

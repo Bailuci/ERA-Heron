@@ -2,6 +2,7 @@
   修改声明（AFPL 第 2(c)(i) 条）：本文件由 Bailuci 新增。
   日期：2026-11-25 至 2026-11-26
   目的：面板：分步更新设置、重新解析、更新旧卡规则；重新设计面板（统一样式，移到分步更新页）；默认推荐跟随酒馆或代理预设，自定义接口时提示密钥风险
+  2026-12-03 三种来源都可以读取模型列表，并从下拉列表里选择
   原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
 -->
 <template>
@@ -53,26 +54,29 @@
           :list="listId"
           :placeholder="api.来源 === '跟随酒馆' ? '留空则与剧情相同' : '模型名'"
         />
-        <button
-          v-if="api.来源 === '自定义'"
-          class="era-btn era-btn--sm"
-          :disabled="fetching"
-          @click.prevent.stop="fetchModels"
-        >
-          <span v-if="fetching" class="era-spinner"></span>获取列表
+        <button class="era-btn era-btn--sm" :disabled="fetching" @click.prevent.stop="fetchModels">
+          <span v-if="fetching" class="era-spinner"></span>读取列表
         </button>
       </span>
       <datalist :id="listId">
         <option v-for="model in models" :key="model" :value="model" />
       </datalist>
     </label>
+    <label v-if="models.length > 0" class="xform-row">
+      <span>从列表选择</span>
+      <select class="era-select" :value="models.includes(api.模型) ? api.模型 : ''" @change="pickModel">
+        <option value="">{{ api.来源 === '跟随酒馆' ? '（留空：与剧情相同）' : '（请选择）' }}</option>
+        <option v-for="model in models" :key="model" :value="model">{{ model }}</option>
+      </select>
+    </label>
   </fieldset>
 </template>
 
 <script setup lang="ts">
 import toastr from 'toastr';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import type { ExtraApi } from '../../../extra/config';
+import { fetchModelList } from '../../model_list';
 
 defineProps<{ title: string }>();
 const api = defineModel<ExtraApi>({ required: true });
@@ -90,13 +94,23 @@ try {
 async function fetchModels() {
   fetching.value = true;
   try {
-    models.value = await getModelList({ apiurl: api.value.接口地址, key: api.value.密钥 });
-    toastr.success(`共 ${models.value.length} 个模型，可在模型框中选择。`, '获取成功');
+    models.value = await fetchModelList(api.value);
+    toastr.success(`共 ${models.value.length} 个模型，可以在下面的列表里选择。`, '读取成功');
   } catch (error: any) {
-    toastr.error(String(error?.message ?? error), '获取模型列表失败');
+    toastr.error(String(error?.message ?? error), '读取模型列表失败');
   } finally {
     fetching.value = false;
   }
+}
+
+// 换了来源、预设或地址，原来读到的列表就不是这个接口的了
+watch(
+  () => [api.value.来源, api.value.代理预设, api.value.接口地址],
+  () => (models.value = []),
+);
+
+function pickModel(event: Event) {
+  api.value.模型 = (event.target as HTMLSelectElement).value;
 }
 </script>
 
