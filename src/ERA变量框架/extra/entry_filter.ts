@@ -4,6 +4,7 @@
  * 目的：新增条目过滤器 Era.registerEntryFilter：分步更新按目标楼的状态选择和改写世界书条目
  *       2026-11-27 过滤器在重入保护下调用：执行期间调用写入接口（Era.commit、Era.extra.run 等）时忽略它的结果并记入 warnings
  *       2026-11-28 切换角色卡的过渡态里注册的过滤器归到当前角色卡
+ *       2026-12-03 ctx.text 的说明：generate() 发起时包括本回合的玩家输入
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -38,7 +39,7 @@ export interface EntryFilterContext {
   stat: any;
   /** 目标楼的原始状态（转义过的，含 `$meta` 等字段）。只读。 */
   statRaw: any;
-  /** 用来匹配关键字的文本：到目标楼为止、最近几楼的正文。 */
+  /** 用来匹配关键字的文本：到目标楼为止、最近几楼的正文；主生成由酒馆助手 `generate()` 发起时，还包括本回合的玩家输入（这时它还没有成为楼层）。 */
   text: string;
   /** 目标楼的 MK。 */
   mk: string;

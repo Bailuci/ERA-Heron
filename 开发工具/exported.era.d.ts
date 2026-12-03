@@ -16,6 +16,7 @@
  *       2026-11-28 整理错位的注释
  *       2026-11-28 来源标记统一为 api；指定楼层的参数统一
  *       2026-11-29 条目过滤器的说明：generate() 发起的生成也算主生成
+ *       2026-12-03 条目过滤器 ctx.text 的说明：generate() 发起时包括本回合的玩家输入
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 declare namespace Era {
@@ -357,7 +358,7 @@ declare namespace Era {
     stat: any;
     /** 目标楼的原始状态 (转义过的, 含 `$meta` 等字段). 只读 */
     statRaw: any;
-    /** 匹配关键字用的文本: 到目标楼为止、最近几楼的正文 */
+    /** 匹配关键字用的文本: 到目标楼为止、最近几楼的正文; 主生成由酒馆助手 `generate()` 发起时, 还包括本回合的玩家输入 (2.0.10 起) */
     text: string;
     /** 目标楼的 MK */
     mk: string;

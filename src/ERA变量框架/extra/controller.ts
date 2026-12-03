@@ -11,6 +11,7 @@
  *       2026-11-28 runExtraAuto 先看开关再看 MK
  *       2026-11-28 超时后原请求的失败不再成为未处理的 rejection
  *       2026-11-29 酒馆助手 generate() 发起的生成也运行条目过滤器（generateRaw 不运行）
+ *       2026-12-03 generate() 发起的主生成：条目过滤器的匹配文本包括本回合的玩家输入
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -876,11 +877,19 @@ function noteTavernLoadPending(dryRun: boolean): void {
 
 /** 酒馆助手正在为自己的生成加载世界书：它的临时提示词 `TEMP_USER_MESSAGE` 有内容。 */
 function isScriptLoading(): boolean {
+  return readScriptUserInput().trim() !== '';
+}
+
+/**
+ * 酒馆助手这次生成的玩家输入（它的临时提示词 `TEMP_USER_MESSAGE`）；没有或读不到时是空字符串。
+ * 酒馆助手加载完世界书就清掉它，要用的话在任何 `await` 之前读出来。
+ */
+function readScriptUserInput(): string {
   try {
     const value = (SillyTavern as any).extensionPrompts?.TEMP_USER_MESSAGE?.value;
-    return typeof value === 'string' && value.trim() !== '';
+    return typeof value === 'string' ? value : '';
   } catch {
-    return false;
+    return '';
   }
 }
 
@@ -950,6 +959,8 @@ export function removePlanInjection(generationId?: unknown): void {
  */
 export async function filterLores(lores: Record<string, any[]>): Promise<void> {
   removeOtherModelEntries(lores);
+  // 在任何 await 之前读出来：等待同步期间它可能被别的生成改掉
+  const input = readScriptUserInput();
   const pending = {
     script: scriptGenerations.map(item => item.id),
     tavern: tavernLoads.length,
@@ -964,7 +975,10 @@ export async function filterLores(lores: Record<string, any[]>): Promise<void> {
   });
   // 酒馆自己的生成（剧情、quiet、dry run）的加载只看它是不是主生成，不拿走酒馆助手的请求
   if (!isMainGenerating() && (owner === 'tavern' || !owner?.story)) return;
-  await applyMainEntryFilters(lores);
+  // 酒馆助手 generate() 的玩家输入这时还不是楼层（同层前端等回复出来才建楼），匹配关键字时要算上它；
+  // 酒馆原生生成时玩家消息已经在楼层里，不接
+  const script = owner !== null && owner !== 'tavern' && owner.story;
+  await applyMainEntryFilters(lores, script ? input : '');
 }
 
 /** 主生成等待 ERA 同步的最长时间，与提示词里的宏相同。 */
@@ -980,7 +994,7 @@ const MAIN_FILTER_SYNC_WAIT = 3000;
  * 酒馆在这个事件之后才对条目内容算 hash 来记粘性（sticky）与冷却（cooldown）的计时，
  * 改写这类条目会让计时对不上，因此带粘性或冷却的条目只允许排除，纳入或替换内容被忽略并记一条警告。
  */
-export async function applyMainEntryFilters(lores: Record<string, any[]>): Promise<void> {
+export async function applyMainEntryFilters(lores: Record<string, any[]>, pendingInput = ''): Promise<void> {
   const active = getActiveEntryFilters();
   if (active.length === 0) return;
   if (!isQueueIdle() && !(await waitForQueueIdle(MAIN_FILTER_SYNC_WAIT))) {
@@ -993,7 +1007,10 @@ export async function applyMainEntryFilters(lores: Record<string, any[]>): Promi
   const ctx: EntryFilterContext = {
     stat: unescapeEraData(removeMetaFields(_.cloneDeep(raw))),
     statRaw: raw,
-    text: recent.map(msg => getMessageContent(msg) ?? '').join('\n'),
+    // `聊天楼层数` 只限制已有的楼层；还没入楼的本回合输入（`pendingInput`）总是算进去，与分步更新、规划一致
+    text: [...recent.map(msg => getMessageContent(msg) ?? ''), ...(pendingInput.trim() ? [pendingInput] : [])].join(
+      '\n',
+    ),
     mk: last ? readMessageKey(last) : '',
     purpose: 'main',
   };

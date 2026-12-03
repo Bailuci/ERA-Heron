@@ -7,6 +7,7 @@
  *       2026-11-28 发送拦截与 swipe、规划块里的 ERA 标签、规划提示词不重复
  *       2026-11-29 酒馆助手 generate() 发起的生成运行条目过滤器
  *       2026-11-30 带规划的这一轮玩家消息放进分步更新的“最新剧情”
+ *       2026-12-03 generate() 发起的主生成：过滤器的匹配文本包括本回合的玩家输入
  */
 // 运行方式: node --test tests/era_plan.test.cjs
 const assert = require('node:assert/strict');
@@ -596,6 +597,92 @@ test('酒馆自己的剧情生成进行时，世界书加载属于它；酒馆�
   delete dataset.generating;
   controller.noteGenerationEnded();
   assert.deepEqual(await load(), UNTOUCHED, 'r1 自己的加载');
+});
+
+test('generate() 发起的主生成：过滤器的匹配文本包括还没入楼的本回合玩家输入；原生生成、空输入时与以前一致', async () => {
+  const dataset = {};
+  const env = await setup({ globals: { window: { document: { body: { dataset } } } } });
+  const { addEntryFilter } = env.load('extra/entry_filter');
+  const texts = [];
+  addEntryFilter('测试.看文本', (entry, ctx) => {
+    texts.push(ctx.text);
+    return entry.name === '望月澄' ? ctx.text.includes('望月澄') : undefined;
+  });
+  const controller = env.load('extra/controller');
+  const handlers = {};
+  controller.trackScriptGenerations((event, listener) => (handlers[event] ??= []).push(listener));
+  const requested = (id, kind) => handlers.js_generation_requested.forEach(fn => fn(id, kind, {}));
+  const st = env.host.context.SillyTavern;
+  const load = async temp => {
+    texts.length = 0;
+    const lores = lore_of([{ uid: 1, comment: '望月澄', content: '人物设定', disable: true, world: '主书' }]);
+    st.extensionPrompts = { TEMP_USER_MESSAGE: { value: temp } };
+    const done = controller.filterLores(lores);
+    // 酒馆助手在世界书加载完之后清掉临时提示词；过滤器等待同步时它可能已经变了
+    st.extensionPrompts = { TEMP_USER_MESSAGE: { value: '' } };
+    await done;
+    return { sent: lores.characterLore.length === 1, text: texts[0] };
+  };
+  const base = '开场';
+
+  // 没有在生成时不运行；先拿到原生生成时的文本作对照
+  controller.noteGenerationStarted('normal', false);
+  dataset.generating = 'true';
+  const native = await load('');
+  delete dataset.generating;
+  controller.noteGenerationEnded();
+  assert.equal(native.sent, false);
+  assert.ok(native.text.startsWith(base) && !native.text.endsWith('\n'), '原生生成：与以前一致，不多出空行');
+
+  // generate()：输入接在末尾，只出现在输入里的关键字能匹配到
+  requested('g1', 'generate');
+  const script = await load('顺便见见望月澄');
+  assert.equal(script.sent, true);
+  assert.equal(script.text, `${native.text}\n顺便见见望月澄`);
+
+  // 输入为空（或只有空白）：与原生生成时完全一致
+  for (const empty of ['', '  \n']) {
+    requested('g-empty', 'generate');
+    const result = await load(empty);
+    assert.equal(result.text, native.text);
+    assert.equal(result.sent, false);
+  }
+
+  // 酒馆自己的主生成进行中，临时提示词里恰好有别人的内容：这次加载归酒馆，不接
+  requested('g2', 'generateRaw');
+  controller.noteGenerationStarted('normal', false);
+  dataset.generating = 'true';
+  st.extensionPrompts = { TEMP_USER_MESSAGE: { value: '' } };
+  const tavern = await load('');
+  assert.equal(tavern.text, native.text);
+  delete dataset.generating;
+  controller.noteGenerationEnded();
+
+  // generateRaw()：照旧不运行过滤器
+  requested('r1', 'generateRaw');
+  const rawLoad = await load('旁路请求提到望月澄');
+  assert.equal(rawLoad.text, undefined, '过滤器没有被调用');
+});
+
+test('generate() 发起的主生成：等待变量同步期间临时提示词被清掉，仍然用进入时读到的输入', async () => {
+  const env = await setup();
+  const { addEntryFilter } = env.load('extra/entry_filter');
+  let seen = '';
+  addEntryFilter('测试.看文本', (_entry, ctx) => void (seen = ctx.text));
+  const controller = env.load('extra/controller');
+  const queue = env.load('events/queue');
+  const handlers = {};
+  controller.trackScriptGenerations((event, listener) => (handlers[event] ??= []).push(listener));
+  handlers.js_generation_requested.forEach(fn => fn('g1', 'generate', {}));
+  const st = env.host.context.SillyTavern;
+  st.extensionPrompts = { TEMP_USER_MESSAGE: { value: '去找望月澄' } };
+  // 队列里有事件在处理：过滤器要先等它
+  queue.pushToQueue('manual_sync', undefined);
+  assert.equal(queue.isQueueIdle(), false);
+  const done = controller.filterLores(lore_of([{ uid: 1, comment: '普通', content: 'x', world: '主书' }]));
+  st.extensionPrompts = { TEMP_USER_MESSAGE: { value: '' } };
+  await done;
+  assert.ok(seen.endsWith('\n去找望月澄'), seen);
 });
 
 test('Era.features：酒馆助手有 js_generation_requested（4.10.0 起）时才报告 generateFilters', async () => {

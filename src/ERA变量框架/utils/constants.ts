@@ -11,6 +11,7 @@
  *       2026-11-28 ApiOp 新增 by: body 与 ax；来源标记统一为 api；版本号 2.0.7
  *       2026-11-29 ERA_FEATURES 登记 generateFilters；版本号 2.0.8
  *       2026-11-30 版本号 2.0.9
+ *       2026-12-03 版本号 2.0.10
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -48,7 +49,7 @@
 import { z } from 'zod';
 
 /** ERA-Heron（基于 ERA 变量框架二次开发）的版本号。 */
-export const ERA_VERSION = '2.0.9';
+export const ERA_VERSION = '2.0.10';
 
 /**
  * 当前版本提供的功能，供角色卡用 `Era.features.includes(...)` 判断，参见 `Era.features`。
