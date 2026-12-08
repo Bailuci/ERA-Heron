@@ -2,6 +2,7 @@
   修改声明（AFPL 第 2(c)(i) 条）：本文件由 Bailuci 修改。
   日期：2026-11-26
   目的：重新设计悬浮球：可拖动（鼠标与触摸）、松手吸附屏幕边缘、位置按设备保存、可隐藏；显示进行中、分步更新与错误状态
+          2026-12-07 手机横屏（矮屏）也用手机的尺寸
   原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
 -->
 <template>
@@ -62,7 +63,7 @@
 <script setup lang="ts">
 import toastr from 'toastr';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
-import { hostWindow, MOBILE_BREAKPOINT, viewport } from '../host';
+import { hostWindow, isPhoneViewport, viewport } from '../host';
 import { useUiStore } from '../store';
 import EraIcon from '../template/EraIcon.vue';
 
@@ -71,7 +72,7 @@ const ballEl = ref<HTMLElement | null>(null);
 const menuEl = ref<HTMLElement | null>(null);
 
 const MARGIN = 10;
-const size = computed(() => (viewport.width <= MOBILE_BREAKPOINT ? 44 : 46));
+const size = computed(() => (isPhoneViewport() ? 44 : 46));
 
 // ===== 位置 =====
 const dragging = ref(false);

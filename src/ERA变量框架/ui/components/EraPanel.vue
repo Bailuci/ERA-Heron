@@ -2,6 +2,8 @@
   修改声明（AFPL 第 2(c)(i) 条）：本文件由 Bailuci 修改。
   日期：2026-11-26
   目的：重新设计面板：卡片式布局与图标导航（标签页注册表）；可拖动、调整大小、在浮动与侧边停靠之间切换、最小化，状态按设备保存；手机上全屏显示
+          2026-12-07 手机横屏（矮屏）全屏显示，侧边导航只留图标；导航放不下时滚动而不是挤压
+          2026-12-07 手机与侧边停靠的面板改用视口的像素尺寸定高：酒馆在窄屏（≤1000px）给 html 加了 transform，固定定位不再相对视口，靠 top/bottom 撑开的面板高度会塌成 0
   原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
 -->
 <template>
@@ -15,6 +17,7 @@
       'era-panel--mobile': mode === 'mobile',
       'era-panel--min': minimized,
       'era-panel--compact-nav': compactNav,
+      'era-panel--short': short,
       'era-panel--moving': moving,
     }"
     :style="panelStyle"
@@ -93,7 +96,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { ERA_VERSION } from '../../utils/constants';
-import { hostWindow, MOBILE_BREAKPOINT, viewport } from '../host';
+import { hostWindow, isPhoneViewport, isShortViewport, viewport } from '../host';
 import type { IconName } from '../icons';
 import { useUiStore } from '../store';
 import { availableTabs } from '../tabs';
@@ -109,8 +112,10 @@ const MIN_W = 360;
 const MIN_H = 320;
 
 const mode = computed<'float' | 'dock' | 'mobile'>(() =>
-  viewport.width <= MOBILE_BREAKPOINT ? 'mobile' : panel.mode === 'dock' ? 'dock' : 'float',
+  isPhoneViewport() ? 'mobile' : panel.mode === 'dock' ? 'dock' : 'float',
 );
+/** 矮屏（手机横屏）：竖向空间紧，导航留在侧边、只显示图标，不占正文的高度。 */
+const short = computed(() => isShortViewport());
 const minimized = computed(() => panel.minimized);
 
 const tabs = availableTabs;
@@ -128,11 +133,25 @@ const floatRect = computed(() => {
 });
 const dockWidth = computed(() => _.clamp(panel.dockWidth, MIN_W, Math.max(MIN_W, viewport.width * 0.75)));
 
+/**
+ * 手机与侧边停靠的面板占满视口的高度。这里不能靠 CSS 的 top/bottom（或 inset）把面板撑开：
+ * 酒馆的窄屏样式（宽度不超过 1000px）给 html 加了 transform，html 成了固定定位元素的包含块，
+ * 而 body 是固定定位、html 的高度是 0，面板的高度会跟着塌成 0（看起来就是“点了悬浮球面板不出来”）。
+ * 所以按量到的视口尺寸直接写像素：展开时写高度；最小化时高度随内容，用位移贴到视口底部（手机）或留在顶部（停靠）。
+ */
 const panelStyle = computed(() => {
-  if (mode.value === 'mobile') return {};
+  if (mode.value === 'mobile') {
+    const base = { left: '0px', top: '0px', right: 'auto', bottom: 'auto', width: `${viewport.width}px` };
+    return minimized.value
+      ? { ...base, height: 'auto', transform: `translateY(calc(${viewport.height}px - 100%))` }
+      : { ...base, height: `${viewport.height}px` };
+  }
   if (mode.value === 'dock') {
     return {
       width: `${dockWidth.value}px`,
+      top: '0px',
+      bottom: 'auto',
+      height: minimized.value ? 'auto' : `${viewport.height}px`,
       [panel.dockSide]: '0px',
     };
   }
@@ -147,6 +166,7 @@ const panelStyle = computed(() => {
 
 /** 面板较窄时导航放到顶部横排。 */
 const compactNav = computed(() => {
+  if (short.value) return false;
   if (mode.value === 'mobile') return true;
   const width = mode.value === 'dock' ? dockWidth.value : floatRect.value.width;
   return width < 600;
@@ -410,6 +430,8 @@ onBeforeUnmount(endDrag);
   transition:
     background 0.15s ease,
     color 0.15s ease;
+  /* 导航放不下时滚动，不把按钮压扁叠在一起 */
+  flex: none;
 }
 .era-root .era-nav__item:hover {
   background: var(--era-hover);
@@ -465,6 +487,24 @@ onBeforeUnmount(endDrag);
 }
 .era-root .era-panel--compact-nav .era-panel__body {
   padding: 12px;
+}
+
+/* 矮屏（手机横屏）：侧边导航只留图标 */
+.era-root .era-panel--short .era-nav {
+  gap: 1px;
+  width: 50px;
+  padding: 6px 5px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.era-root .era-panel--short .era-nav__item {
+  padding: 6px 2px;
+}
+.era-root .era-panel--short .era-nav__label {
+  display: none;
+}
+.era-root .era-panel--short .era-panel__body {
+  padding: 10px 12px;
 }
 
 /* ===== 调整大小 ===== */

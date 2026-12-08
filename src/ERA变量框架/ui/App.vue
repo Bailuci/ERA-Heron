@@ -3,6 +3,7 @@
   日期：2026-11-26
   目的：重新设计面板：悬浮球与面板分离，面板关闭时不渲染；主题跟随酒馆；Esc 关闭面板
           2026-11-28 面板用掉的 Esc 不再传给页面上其他监听器
+          2026-12-07 手机横屏（矮屏）也按手机布局
   原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
 -->
 <template>
@@ -18,11 +19,11 @@ import { computed, onBeforeUnmount, onMounted } from 'vue';
 import EraPanel from './components/EraPanel.vue';
 import FloatingBall from './components/FloatingBall.vue';
 import ThemeManager from './components/ThemeManager.vue';
-import { hostWindow, MOBILE_BREAKPOINT, viewport, watchViewport } from './host';
+import { hostWindow, isPhoneViewport, watchViewport } from './host';
 import { useUiStore } from './store';
 
 const store = useUiStore();
-const isMobile = computed(() => viewport.width <= MOBILE_BREAKPOINT);
+const isMobile = computed(() => isPhoneViewport());
 
 let stopViewport: (() => void) | null = null;
 

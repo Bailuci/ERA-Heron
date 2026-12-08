@@ -2,6 +2,7 @@
  * 修改声明（AFPL 第 2(c)(i) 条）：本文件由 Bailuci 新增。
  * 日期：2026-11-26
  * 目的：重新设计面板：悬浮球与面板可拖动、隐藏、停靠，状态按设备保存
+ *       2026-12-07 增加矮屏（手机横屏）的判断
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -30,6 +31,12 @@ const viewportState = reactive({ width: 1280, height: 800 });
 export const viewport = readonly(viewportState);
 /** 与 CSS 断点一致：宽度不超过 640px 视为手机布局。 */
 export const MOBILE_BREAKPOINT = 640;
+/** 高度不超过 480px 视为矮屏（手机横屏）：面板同样全屏显示，导航收成只有图标的窄侧栏。 */
+export const SHORT_BREAKPOINT = 480;
+/** 视口是否矮屏（响应式）。 */
+export const isShortViewport = (): boolean => viewport.height <= SHORT_BREAKPOINT;
+/** 是否按手机布局显示（响应式）：竖屏的窄，或横屏的矮。 */
+export const isPhoneViewport = (): boolean => viewport.width <= MOBILE_BREAKPOINT || isShortViewport();
 
 function measure() {
   const win = hostWindow();
