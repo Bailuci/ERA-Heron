@@ -68,7 +68,7 @@ pull request 只做检查，不提交产物。**`artifact/` 和 `dist/` 由 CI �
 
 普通贡献者提 PR **不需要**改版本号、不需要提交 `artifact/` 和 `dist/`、不需要同步制卡母版。以下流程仅仓库作者发版时执行：
 
-1. **版本号五处一致**：发布新版本时同时更新 `package.json`、`src/ERA变量框架/utils/constants.ts` 的 `ERA_VERSION`、`更新日志.md` 最新一节的标题、`README.md`（当前版本、脚本名、导入地址）和 `doc/01-快速上手.md` 中的 `@vX.Y.Z`；`tests/era_version.test.cjs` 会检查它们一致。
+1. **版本号五处一致**：发布新版本时同时更新 `package.json`、`src/ERA变量框架/utils/constants.ts` 的 `ERA_VERSION`、`更新日志.md` 最新一节的标题、`README.md`（当前版本、导入地址）和 `doc/01-快速上手.md` 中的 `@vX.Y.Z`；`tests/era_version.test.cjs` 会检查它们一致。
 2. **推送与构建**：推送前先执行 `git pull --ff-only`。推送到 `main` 后，GitHub Actions 会依次做格式检查、lint、类型检查、测试，再自动构建并提交 `[bot] bundle`。
 3. **打标签**：等 CI 提交 `[bot] bundle` 后，执行 `git pull --ff-only`，再在这个 bot 提交上打 `vX.Y.Z` 标签并推送标签。用户通过 jsDelivr 的 `@vX.Y.Z` 导入，标签必须指向 CI 构建的 `artifact/bundle.js`；**已推送的标签不要移动或重打**（CDN 对版本标签的文件是永久缓存的）。
 4. **同步制卡母版**：执行 `pnpm sync-template` 预览与母版 `tavern_era_template` 的差异（检查所有 `required` 改写规则和专有路径），确认无误后再加 `--write` 写入母版。

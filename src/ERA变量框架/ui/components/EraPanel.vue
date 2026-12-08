@@ -3,6 +3,7 @@
   日期：2026-11-26
   目的：重新设计面板：卡片式布局与图标导航（标签页注册表）；可拖动、调整大小、在浮动与侧边停靠之间切换、最小化，状态按设备保存；手机上全屏显示
           2026-12-07 手机横屏（矮屏）全屏显示，侧边导航只留图标；导航放不下时滚动而不是挤压
+          2026-12-07 有新版本时“关于”上显示红点
           2026-12-07 手机与侧边停靠的面板改用视口的像素尺寸定高：酒馆在窄屏（≤1000px）给 html 加了 transform，固定定位不再相对视口，靠 top/bottom 撑开的面板高度会塌成 0
   原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
 -->
@@ -69,6 +70,7 @@
           <span class="era-nav__icon">
             <EraIcon :name="tab.icon" :size="19" />
             <span v-if="tab.id === 'logs' && store.unseenProblems > 0" class="era-nav__dot"></span>
+            <span v-if="tab.id === 'about' && store.update.info?.hasUpdate" class="era-nav__dot"></span>
           </span>
           <span class="era-nav__label">{{ tab.label }}</span>
         </button>

@@ -3,6 +3,7 @@
  * 日期：2026-11-26
  * 目的：重新设计面板：布局与状态持久化、悬浮球状态提示；事件数据改用 shallowRef，面板关闭时不重算；问题可以带一个跳转的页面（变量结构诊断）
  *       2026-11-27 记录切换聊天的次数（chatVersion），面板据此刷新请求记录与角色卡推荐
+ *       2026-12-07 检查更新的状态；打开面板时每天自动检查一次
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 import { defineStore } from 'pinia';
@@ -10,6 +11,7 @@ import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import type { ExtraStatusPayload, WriteDonePayload } from '../utils/constants';
 import { settings, updateScriptSettings } from '../utils/era_data';
 import { clearLayout, defaultLayout, loadLayout, saveLayout, ThemeChoice } from './host';
+import { checkUpdate, dueForAutoCheck, findOwnScript, importHost, type UpdateInfo } from './update';
 
 /** 面板记录的一条问题（指令没有生效、schema 拦截、分步更新失败、面板操作失败）。 */
 export interface UiProblem {
@@ -56,10 +58,37 @@ export const useUiStore = defineStore('ui', () => {
     eventData.value = data;
   }
 
+  /** 检查更新的状态：`info` 是最近一次查到的结果，`error` 是最近一次失败的原因。 */
+  const update = reactive({
+    checking: false,
+    info: null as UpdateInfo | null,
+    error: '',
+  });
+  /**
+   * 检查更新。`silent` 用于打开面板时的自动检查：失败不记错误，也不打扰玩家。
+   * 只查版本、不改脚本；改脚本要玩家在“关于”页点“更新”。
+   */
+  async function checkForUpdate(silent = false): Promise<UpdateInfo | null> {
+    if (update.checking) return update.info;
+    update.checking = true;
+    if (!silent) update.error = '';
+    try {
+      update.info = await checkUpdate(importHost(findOwnScript()?.content ?? ''));
+      update.error = '';
+      return update.info;
+    } catch (error: any) {
+      if (!silent) update.error = String(error?.message ?? error);
+      return null;
+    } finally {
+      update.checking = false;
+    }
+  }
+
   function openPanel(tab?: string) {
     if (tab) layout.tab = tab;
     open.value = true;
     layout.panel.minimized = false;
+    if (dueForAutoCheck()) void checkForUpdate(true);
   }
   function closePanel() {
     open.value = false;
@@ -139,6 +168,8 @@ export const useUiStore = defineStore('ui', () => {
     chatVersion,
     problems,
     unseenProblems,
+    update,
+    checkForUpdate,
     ballVisible,
     theme,
     setEventData,
