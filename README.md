@@ -8,7 +8,7 @@ ERA（Efficient Rollback Architecture）是一个 [酒馆助手（Tavern Helper�
 
 **ERA-Heron** 是基于 ERA 变量框架二次开发、持续迭代的酒馆助手变量框架；原作者为 [RockingSisyphus（世界的山田）](https://github.com/RockingSisyphus/ERA-EfficientRollbackArchitecture)（原版已转向新架构、不再更新）。ERA-Heron 在原框架上加入了变量结构校验、`<VariablePatch>`、`$expr` 表达式、工具调用、分步更新、正文前规划与全新工作台面板，并且**兼容现有的 ERA 角色卡和聊天记录**。
 
-当前版本：**2.0.13** · [更新日志](更新日志.md) · 许可：[AFPL](LICENSE)（免费使用，不得收费分发）
+当前版本：**2.0.14** · [更新日志](更新日志.md) · 许可：[AFPL](LICENSE)（免费使用，不得收费分发）
 
 **示例卡**：[ERA-Heron示例卡](https://github.com/Bailuci/ERA-Heron-Example)，一张简易的VIBE制作的RPG同层前端卡，ERA 的主要能力都对应一处玩法，附拆卡指南和 ERA 制卡规范。[直接下载](https://github.com/Bailuci/ERA-Heron-Example/releases/latest/download/ERA-Heron-Example.png)。
 
@@ -67,7 +67,7 @@ ERA（Efficient Rollback Architecture）是一个 [酒馆助手（Tavern Helper�
    也可以不粘贴全文，只写一行（版本号对应 [标签](https://github.com/Bailuci/ERA-Heron/tags)）：
 
    ```js
-   import 'https://testingcf.jsdelivr.net/gh/Bailuci/ERA-Heron@v2.0.13/artifact/bundle.js';
+   import 'https://testingcf.jsdelivr.net/gh/Bailuci/ERA-Heron@v2.0.14/artifact/bundle.js';
    ```
 
    以后升级不用自己改这一行：打开 ERA 面板 → 关于 → **检查更新**，有新版本时会列出更新内容，点“更新”就会把这一行换成新版本并重新加载脚本。不点就不会变。

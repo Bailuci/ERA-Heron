@@ -4,6 +4,7 @@
  * 目的：新增额外模型分步更新、等待式提交、试算与变量结构说明；修复第三批改动在审查中发现的问题；修复复审中发现的问题；发送前等待只拦玩家的发送，脚本用 Era.extra.wait()；修复 [1] 形式的键在 Patch 中的回滚；分步更新的重试、退避、备用接口、角色卡推荐、超时等待、“继续”、status() 与 run() 的测试；条目过滤器、EJS 渲染、warnings、实测的 generateRaw 错误形状、写入已到正文但同步未完成
  *       2026-11-27 预设、头部提示词、附带角色信息、流式请求、存为本卡推荐与 status().history 的测试
  *       2026-11-27 主生成标记卡住、规划摘要的配对注入、切换聊天后丢弃旧聊天的结果、跟随角色卡时保留卡里的变量更新方式
+ *       2026-12-10 重新解析的本次补充要求
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 等待式写入、试算、变量结构说明与额外模型解析。
@@ -1178,6 +1179,27 @@ test('Era.extra：run 返回结果，MK 不存在时失败；wait 与 status 可
   assert.equal(Era.extra.status().last.status, 'aborted');
 });
 
+test('Era.extra.run：本次补充要求传到请求里，下一次不再带', async () => {
+  const env = await create_live({ 等待方式: '后台更新' }, { globals: { initializeGlobal() {} } });
+  const { Era } = env.load('api/global');
+  env.send('assistant', T('Insert', { 金币: 10 }));
+  await env.sync();
+  const text = request => JSON.stringify(request.ordered_prompts ?? request);
+
+  const first = Era.extra.run(undefined, { instruction: '补上买药扣的钱' });
+  await env.until(() => env.requests.length === 1);
+  assert.match(text(env.requests[0]), /本次补充要求/);
+  assert.match(text(env.requests[0]), /补上买药扣的钱/);
+  env.requests[0].resolve('<VariableThink>无变化</VariableThink>');
+  await first;
+
+  const second = Era.extra.run();
+  await env.until(() => env.requests.length === 2);
+  assert.doesNotMatch(text(env.requests[1]), /本次补充要求/);
+  env.requests[1].resolve('<VariableThink>无变化</VariableThink>');
+  await second;
+});
+
 // ============================ 实测的 generateRaw 错误 ============================
 
 test('重试：按实测的 generateRaw 错误形状识别鉴权和参数错误，网络错误仍重试', async () => {
@@ -1776,6 +1798,31 @@ test('角色信息：开启时附上角色描述与用户人设；宏没有展�
   delete macros['{{persona}}'];
   assert.equal(describeCharacterInfo(), '');
   assert.ok(!buildExtraPrompts(input({ 附带角色信息: '开启' })).some(p => /角色描述|用户人设/.test(p.content)));
+});
+
+test('本次补充要求：附在更新提示词的最后，要求输出完整的更新；空白时不加', () => {
+  const env = create_env();
+  const { buildExtraPrompts } = env.load('extra/prompt');
+  const input = extra => ({
+    messages: [{ message_id: 0, role: 'assistant', mes: '剧情' }],
+    entries: [{ name: '[era_update]规则', content: '规则', order: 0, group: '' }],
+    group: '',
+    stat: {},
+    executed: '',
+    config: { 聊天楼层数: 2, 附加要求: '平时的要求' },
+    ...extra,
+  });
+  const last = prompts => prompts[prompts.length - 1].content;
+  const with_note = last(buildExtraPrompts(input({ instruction: ' 补上买药扣的 30 铜钱 ' })));
+  assert.match(with_note, /<本次补充要求>\n补上买药扣的 30 铜钱\n<\/本次补充要求>/);
+  assert.match(with_note, /完整的变量更新/, '重新解析会整体替换，要提醒模型别只写漏掉的部分');
+  assert.ok(with_note.indexOf('平时的要求') < with_note.indexOf('<本次补充要求>'), '在附加要求之后');
+  assert.doesNotMatch(last(buildExtraPrompts(input({}))), /本次补充要求/);
+  assert.doesNotMatch(last(buildExtraPrompts(input({ instruction: '  ' }))), /本次补充要求/);
+  // 分组并行时每组都会收到补充要求：要说明只处理属于本组的部分，否则各组会重复执行同一件事（实测出现过）
+  const grouped = last(buildExtraPrompts(input({ group: '身心', instruction: '加一项状态' })));
+  assert.match(grouped, /只负责“身心”分组/);
+  assert.doesNotMatch(with_note, /只负责/, '不分组时不需要这句');
 });
 
 test('角色卡推荐：只推荐不使用或使用当前预设；存为本卡推荐只写可推荐的项，可以清除', async () => {

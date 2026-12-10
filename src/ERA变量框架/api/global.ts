@@ -13,6 +13,7 @@
  *       2026-11-28 registerSchema 无效时返回空的注销函数；Era.extra.plan 先等分步更新；整理注释
  *       2026-11-28 simulate、checkSchema、extra.run、extra.abort 接受楼层号、MK 或对象
  *       2026-11-29 registerEntryFilter 的说明：generate() 发起的生成也算主生成；酒馆助手有 js_generation_requested 时才报告 generateFilters
+ *       2026-12-10 Era.extra.run、Era.extra.replan 可以传本次补充要求 instruction
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -525,10 +526,12 @@ export const Era = {
     /**
      * 重新解析指定 MK 的消息；不指定时解析最后一条 AI 消息。解析结束后返回结果；
      * 被同一楼的新一次解析取代或被取消时 `status` 为 `aborted`。找不到消息时 Promise 失败。
+     * `options.instruction`（2.0.14 起）：只用于这一次的补充要求，附在提示词最后，不保存。
      */
-    run: (where?: FloorRef): Promise<ExtraRunResult> =>
+    run: (where?: FloorRef, options: { instruction?: string } = {}): Promise<ExtraRunResult> =>
       rejectIfGuarded('Era.extra.run') ??
-      (async () => runExtraManually(where === undefined ? undefined : mkOfFloor(where)))(),
+      (async () =>
+        runExtraManually(where === undefined ? undefined : mkOfFloor(where), String(options?.instruction ?? '')))(),
     /** 取消正在进行的解析。 */
     abort: (where?: FloorRef): void => {
       if (where === undefined) return abortExtra();
@@ -583,8 +586,12 @@ export const Era = {
       if (!msg) throw new Error('目标消息不存在');
       return planInjectionOf(getRawMessageContent(msg));
     },
-    /** 重新规划最新一条玩家消息，替换其中的 `<era_plan>`（1.8 起）。出错时弹窗提示并返回 `null`。 */
-    replan: (): Promise<PlanRunResult | null> => rejectIfGuarded('Era.extra.replan') ?? replanLatest(),
+    /**
+     * 重新规划最新一条玩家消息，替换其中的 `<era_plan>`（1.8 起）。出错时弹窗提示并返回 `null`。
+     * `options.instruction`（2.0.14 起）：只用于这一次的补充要求，附在提示词最后，不保存。
+     */
+    replan: (options: { instruction?: string } = {}): Promise<PlanRunResult | null> =>
+      rejectIfGuarded('Era.extra.replan') ?? replanLatest(String(options?.instruction ?? '')),
   },
 
   /**

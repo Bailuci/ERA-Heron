@@ -12,6 +12,7 @@
  *       2026-11-28 超时后原请求的失败不再成为未处理的 rejection
  *       2026-11-29 酒馆助手 generate() 发起的生成也运行条目过滤器（generateRaw 不运行）
  *       2026-12-03 generate() 发起的主生成：条目过滤器的匹配文本包括本回合的玩家输入
+ *       2026-12-10 重新解析、重新规划可以带一段本次补充要求
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -284,7 +285,7 @@ function recordLastRun(job: Job, result: ExtraResult): void {
 }
 
 /** 对指定 MK 的消息启动一次解析；同一条消息的上一次解析会被取消。 */
-export function startExtra(mk: string, manual = false): Promise<ExtraRunResult> {
+export function startExtra(mk: string, manual = false, instruction = ''): Promise<ExtraRunResult> {
   abortExtra(mk);
   const job = {
     id: nextJobId++,
@@ -316,6 +317,7 @@ export function startExtra(mk: string, manual = false): Promise<ExtraRunResult> 
           },
         },
         job.signal,
+        instruction,
       );
     } catch (error: any) {
       logger.error('startExtra', `额外模型解析出错: ${error?.message ?? error}`, error);
@@ -344,9 +346,9 @@ export function startExtra(mk: string, manual = false): Promise<ExtraRunResult> 
 
 /**
  * 手动解析指定 MK 的消息，省略时为最后一条 AI 消息；不要求开启分步更新。
- * 找不到消息时抛出异常。
+ * `instruction` 是只用于这一次的补充要求。找不到消息时抛出异常。
  */
-export async function runExtraManually(mk?: string): Promise<ExtraRunResult> {
+export async function runExtraManually(mk?: string, instruction = ''): Promise<ExtraRunResult> {
   let target = mk;
   if (target === undefined) {
     const msg = findLastAiMessage();
@@ -356,7 +358,7 @@ export async function runExtraManually(mk?: string): Promise<ExtraRunResult> {
   } else if (!findMessageByMk(target)) {
     throw new Error(`找不到 MK 为 ${target} 的消息（可能已删除，或不是当前显示的 swipe）`);
   }
-  return startExtra(target, true);
+  return startExtra(target, true, instruction);
 }
 
 /**
@@ -455,7 +457,14 @@ async function requestPlan(
  * 为一段玩家文字做正文前规划，返回追加了规划块的文本。不写入任何内容（`Era.extra.plan`）。
  * @param history 规划依据的历史消息，默认是当前聊天的全部消息。
  */
-export async function planText(text: string, history?: any[], baseStat?: any, mk = ''): Promise<PlanRunResult> {
+export async function planText(
+  text: string,
+  history?: any[],
+  baseStat?: any,
+  mk = '',
+  /** 只用于这一次的补充要求（重新规划时由玩家填写）。 */
+  instruction = '',
+): Promise<PlanRunResult> {
   if (planning) planning.aborted = true;
   const signal = { aborted: false };
   planning = signal;
@@ -475,6 +484,7 @@ export async function planText(text: string, history?: any[], baseStat?: any, mk
       { generate: (prompts, api) => requestPlan(config, prompts, api, signal, record) },
       signal,
       baseStat,
+      instruction,
     );
     const result = record.warnings.size > 0 ? { ...raw, warnings: _.uniq([...raw.warnings, ...record.warnings]) } : raw;
     const run: PlanRunResult = {
@@ -513,9 +523,9 @@ export const getLastPlan = () => (lastPlan ? _.cloneDeep(lastPlan) : null);
 
 /**
  * 重新规划最新一条玩家消息，替换其中的 `<era_plan>`；它后面已有 AI 回复时，需要玩家重新生成。
- * 出错时弹出提示，不抛出异常。
+ * `instruction` 是只用于这一次的补充要求。出错时弹出提示，不抛出异常。
  */
-export async function replanLatest(): Promise<PlanRunResult | null> {
+export async function replanLatest(instruction = ''): Promise<PlanRunResult | null> {
   try {
     const all: any[] = getChatMessages('0-{{lastMessageId}}', { include_swipes: true }) ?? [];
     const index = _.findLastIndex(all, msg => isUserMessage(msg));
@@ -528,7 +538,7 @@ export async function replanLatest(): Promise<PlanRunResult | null> {
     if (before === null)
       throw new Error('无法计算这条玩家消息之前的变量（之前的楼层还没有同步完，或日志已折叠又没有存档）');
     toastr.info('正在重新规划…', '[ERA]');
-    const result = await planText(getMessageContent(msg) ?? '', all.slice(0, index), before, mk);
+    const result = await planText(getMessageContent(msg) ?? '', all.slice(0, index), before, mk, instruction);
     if (result.status === 'aborted') return result;
     if (result.status === 'failed') throw new Error(`规划失败：${result.problems[0] ?? '未知原因'}`);
     if (result.status === 'no_entries') throw new Error('角色卡没有 [era_plan] 条目');

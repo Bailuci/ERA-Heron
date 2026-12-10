@@ -8,6 +8,7 @@
  *       2026-11-29 酒馆助手 generate() 发起的生成运行条目过滤器
  *       2026-11-30 带规划的这一轮玩家消息放进分步更新的“最新剧情”
  *       2026-12-03 generate() 发起的主生成：过滤器的匹配文本包括本回合的玩家输入
+ *       2026-12-10 重新规划的本次补充要求
  */
 // 运行方式: node --test tests/era_plan.test.cjs
 const assert = require('node:assert/strict');
@@ -994,4 +995,31 @@ test('规划提示词：条目里已经用宏写了变量结构、全部变量�
   await env.load('extra/plan').runPlan('攻击', [], CONFIG, second.deps, { aborted: false });
   assert.equal(count(second.calls, '当前变量'), 1, '只有条目里自己写的那一份');
   assert.match(second.calls[0].map(p => p.content).join('\n'), /"生命":10/);
+});
+
+test('本次补充要求：重新规划带上时附在最后，重试也带着；不带时没有这一段', async () => {
+  const env = await setup();
+  const { runPlan } = env.load('extra/plan');
+  const run = scripted(['<PlanSummary>命中</PlanSummary>', '<PlanSummary>命中</PlanSummary>']);
+  await runPlan('攻击', [], CONFIG, run.deps, { aborted: false }, undefined, '  这次按困难难度算  ');
+  const last = run.calls[0].at(-1).content;
+  assert.match(last, /<本次补充要求>\n这次按困难难度算\n<\/本次补充要求>/);
+  assert.ok(last.indexOf('<本次补充要求>') > last.indexOf('<可用的骰子>'), '放在骰子和附加要求之后');
+
+  const plain_run = scripted(['<VariableThink>无需规划</VariableThink>']);
+  await runPlan('攻击', [], CONFIG, plain_run.deps, { aborted: false });
+  assert.doesNotMatch(plain_run.calls[0].map(p => p.content).join('\n'), /本次补充要求/);
+
+  const blank = scripted(['<VariableThink>无需规划</VariableThink>']);
+  await runPlan('攻击', [], CONFIG, blank.deps, { aborted: false }, undefined, '   ');
+  assert.doesNotMatch(blank.calls[0].map(p => p.content).join('\n'), /本次补充要求/, '只有空白时不加');
+
+  // 输出有问题要重写时，重写的请求同样带着补充要求
+  const retry = scripted([
+    '<PlanSummary>命中</PlanSummary><VariableEdit>{"不存在":{"x":1}}</VariableEdit>',
+    '<PlanSummary>命中</PlanSummary>',
+  ]);
+  await runPlan('攻击', [], CONFIG, retry.deps, { aborted: false }, undefined, '按困难难度');
+  assert.ok(retry.calls.length >= 2, '第一次输出有问题，发了第二次');
+  for (const call of retry.calls) assert.match(call.map(p => p.content).join('\n'), /<本次补充要求>\n按困难难度/);
 });

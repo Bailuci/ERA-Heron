@@ -4,6 +4,7 @@
   目的：重新设计面板：分步更新页（进行中的解析、最近一次的结果、实际提示词与原始回复、重新解析与取消、设置）；显示告警与等待同步的楼层，新增“EJS 预处理”，复制设置时去掉密钥
         2026-11-27 正文前规划：开关与“重新规划最新玩家消息”按钮
         2026-11-27 预设、头部提示词、附带角色信息、请求方式；存为本卡推荐与清除本卡推荐；请求记录
+        2026-12-10 重新解析、重新规划前可以填一段只用于这一次的补充要求
         2026-11-27 请求记录与角色卡推荐在规划完成、切换聊天、写入或清除推荐后刷新；记录用稳定的 key；确认写入时列出写入的项；预设条目位置的说明与实现一致
   原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
 -->
@@ -122,6 +123,15 @@
       </template>
       <p v-else-if="!hasStatus" class="era-hint">当前版本不提供运行诊断。</p>
 
+      <label class="xform-row xform-row--column xtab-instruction">
+        <span>本次补充要求</span>
+        <textarea
+          v-model="instruction"
+          class="era-textarea"
+          rows="2"
+          placeholder="可以留空。只用于下面这一次重新解析或重新规划，不保存；例如“这一轮买药花了 30 铜钱，补上扣钱”"
+        ></textarea>
+      </label>
       <div class="xtab-actions">
         <button class="era-btn era-btn--primary" :disabled="runTask.state.busy" @click="rerun">
           <span v-if="runTask.state.busy" class="era-spinner"></span>
@@ -690,10 +700,19 @@ const STATUS_LABELS: Record<string, string> = {
 };
 const statusLabel = (value: string) => STATUS_LABELS[value] ?? value;
 
+/** 只用于下一次重新解析或重新规划的补充要求；用掉后清空，不保存。 */
+const instruction = ref('');
+function takeInstruction(): { instruction?: string } {
+  const text = instruction.value.trim();
+  instruction.value = '';
+  return text ? { instruction: text } : {};
+}
+
 const runTask = useTask();
 async function rerun() {
   await runTask.run(async () => {
-    const result: any = await store.track(() => Era.extra.run());
+    const extra = takeInstruction();
+    const result: any = await store.track(() => Era.extra.run(undefined, extra));
     pollStatus();
     if (result && typeof result === 'object' && 'status' in result) {
       if (result.status === 'aborted') return { warn: '解析被取消或被新的解析取代。' };
@@ -707,7 +726,8 @@ async function rerun() {
 const planTask = useTask();
 async function replan() {
   await planTask.run(async () => {
-    const result: any = await store.track(() => (Era.extra as any).replan());
+    const extra = takeInstruction();
+    const result: any = await store.track(() => (Era.extra as any).replan(extra));
     pollStatus();
     if (!result) throw new Error('没有重新规划，原因见弹窗。');
     if (result.status === 'aborted') return { warn: '规划被取消或被新的规划取代。' };
@@ -838,6 +858,9 @@ onBeforeUnmount(() => clearInterval(timer));
 }
 .era-root .xtab-details .era-code {
   max-height: 320px;
+}
+.era-root .xtab-instruction {
+  margin-top: 14px;
 }
 .era-root .xtab-actions {
   display: flex;

@@ -5,6 +5,7 @@
  *       2026-11-28 问题说明改用 describeIssue
  *       2026-11-28 试算按写入的形式进行；数字的增减要求用增量写法
  *       2026-11-28 规划提示词不重复附变量结构与当前变量；EJS 渲染过的条目不带主模型的问题报告
+ *       2026-12-10 重新规划可以带一段本次补充要求
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -96,6 +97,8 @@ interface PlanInput {
   stat: any;
   config: ExtraConfig;
   dice: string;
+  /** 玩家只为这一次重新规划补充的要求；不保存，发送前规划没有。 */
+  instruction?: string;
   feedback?: { output: string; problems: string[] };
 }
 
@@ -141,6 +144,10 @@ export function buildPlanPrompts(input: PlanInput): { role: 'system' | 'assistan
     role: 'user',
     content: `<玩家这一轮的行动>\n${input.input}\n</玩家这一轮的行动>\n<可用的骰子>${input.dice}</可用的骰子>${
       input.config.附加要求 ? `\n${input.config.附加要求}` : ''
+    }${
+      input.instruction?.trim()
+        ? `\n<本次补充要求>\n${input.instruction.trim()}\n</本次补充要求>\n这是玩家针对这一次规划补充的要求。这次的结果会整体替换原来的规划，所以仍要输出完整的结算，同时照补充要求处理；不要违反上面的规划规则。`
+        : ''
     }`,
   });
   if (input.feedback) {
@@ -194,6 +201,8 @@ export async function runPlan(
   signal: { aborted: boolean },
   /** 规划依据的变量（转义过的），默认是最新变量；重新规划旧的玩家楼时传入那一楼之前的变量。 */
   baseStat?: any,
+  /** 玩家只为这一次补充的要求；重试时同样带上。 */
+  instruction = '',
 ): Promise<PlanResult> {
   const warnings: string[] = [];
   const end = (status: PlanResult['status'], extra: Partial<PlanResult> = {}): PlanResult => ({
@@ -227,7 +236,7 @@ export async function runPlan(
   while (!signal.aborted) {
     try {
       const output = await deps.generate(
-        buildPlanPrompts({ input, messages, entries, stat, config, dice, feedback }),
+        buildPlanPrompts({ input, messages, entries, stat, config, dice, instruction, feedback }),
         api,
       );
       failures = 0;

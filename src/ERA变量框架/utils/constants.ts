@@ -15,6 +15,7 @@
  *       2026-12-03 版本号 2.0.11
  *       2026-12-07 版本号 2.0.12
  *       2026-12-07 版本号 2.0.13
+ *       2026-12-10 ERA_FEATURES 登记 extraInstruction；版本号 2.0.14
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -52,7 +53,7 @@
 import { z } from 'zod';
 
 /** ERA-Heron（基于 ERA 变量框架二次开发）的版本号。 */
-export const ERA_VERSION = '2.0.13';
+export const ERA_VERSION = '2.0.14';
 
 /**
  * 当前版本提供的功能，供角色卡用 `Era.features.includes(...)` 判断，参见 `Era.features`。
@@ -108,6 +109,8 @@ export const ERA_FEATURES: readonly string[] = [
   'exprCall',
   /** 酒馆助手 `generate()` 发起的生成也运行条目过滤器（2.0.8 起；`generateRaw()` 不运行）。酒馆助手低于 4.10.0 时不报告。 */
   'generateFilters',
+  /** `Era.extra.run` / `Era.extra.replan` 接受只用于这一次的补充要求 `options.instruction`（2.0.14 起）。 */
+  'extraInstruction',
 ];
 
 /** ERA-Heron 仓库。 */

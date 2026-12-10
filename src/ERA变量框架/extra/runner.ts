@@ -7,6 +7,7 @@
  *       2026-11-28 各组的输出合在一起再试算一次
  *       2026-11-28 “已执行的更新”一并列出挂在这一楼上的旁路写入
  *       2026-11-30 扫描文本与“已执行的更新”包括这一轮的玩家消息
+ *       2026-12-10 重新解析可以带一段本次补充要求
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -205,6 +206,8 @@ export async function runExtra(
   config: ExtraConfig,
   deps: ExtraDeps,
   signal: { aborted: boolean },
+  /** 玩家只为这一次补充的要求，附在每个分组提示词的最后；重试时同样带上。 */
+  instruction = '',
 ): Promise<ExtraResult> {
   const msg = findMessageByMk(mk);
   const warnings: string[] = [];
@@ -254,7 +257,7 @@ export async function runExtra(
   // 各分组互不依赖，同时请求；写入时按分组名的顺序拼接，结果与返回的先后无关
   const outputs = await Promise.all(
     getGroups(entries).map(group =>
-      runGroup({ messages, entries, group, stat, executed, config }, check, deps, signal),
+      runGroup({ messages, entries, group, stat, executed, config, instruction }, check, deps, signal),
     ),
   );
   // 等待期间该楼可能已被删除，或切换了聊天；只是滑到了别的 swipe 时，结果仍写到原来那一条

@@ -17,6 +17,7 @@
  *       2026-11-28 来源标记统一为 api；指定楼层的参数统一
  *       2026-11-29 条目过滤器的说明：generate() 发起的生成也算主生成
  *       2026-12-03 条目过滤器 ctx.text 的说明：generate() 发起时包括本回合的玩家输入
+ *       2026-12-10 Era.extra.run、Era.extra.replan 的 options.instruction（本次补充要求）
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 declare namespace Era {
@@ -596,8 +597,11 @@ declare const Era: {
   describeSchema: () => string;
   /** 额外模型解析 */
   extra: {
-    /** 重新解析指定 MK 的消息, 不指定时解析最后一条 AI 消息; 结束后返回结果, 找不到消息时 Promise 失败 */
-    run: (where?: Era.FloorRef) => Promise<Era.ExtraRunResult>;
+    /**
+     * 重新解析指定 MK 的消息, 不指定时解析最后一条 AI 消息; 结束后返回结果, 找不到消息时 Promise 失败.
+     * `options.instruction` (2.0.14 起, 功能标识 `extraInstruction`): 只用于这一次的补充要求, 附在提示词最后, 不保存
+     */
+    run: (where?: Era.FloorRef, options?: { instruction?: string }) => Promise<Era.ExtraRunResult>;
     /** 取消正在进行的解析 */
     abort: (where?: Era.FloorRef) => void;
     /**
@@ -627,8 +631,11 @@ declare const Era: {
      * `from` 是玩家消息的正文, 或它的楼层号 (可以用负数从末尾倒数)
      */
     planInjection: (from: string | number) => string;
-    /** 重新规划最新一条玩家消息, 替换其中的 `<era_plan>`. 出错时弹窗提示并返回 `null` */
-    replan: () => Promise<Era.PlanRunResult | null>;
+    /**
+     * 重新规划最新一条玩家消息, 替换其中的 `<era_plan>`. 出错时弹窗提示并返回 `null`.
+     * `options.instruction` (2.0.14 起, 功能标识 `extraInstruction`): 只用于这一次的补充要求, 附在提示词最后, 不保存
+     */
+    replan: (options?: { instruction?: string }) => Promise<Era.PlanRunResult | null>;
   };
   /** 同步获取当前最新变量 */
   getCurrentVars: () => { stat: any; statWithoutMeta: any };
