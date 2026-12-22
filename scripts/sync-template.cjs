@@ -37,6 +37,7 @@ function listFiles(root = ROOT) {
   }
   files.push(
     ['开发工具/era.ts', 'util/era.ts'],
+    ['开发工具/era_front.ts', 'util/era_front.ts'],
     ['开发工具/exported.era.d.ts', 'exported.era.d.ts'],
     [RULE_FILE_SOURCE, RULE_FILE_TARGET],
     [EXPR_RULE_SOURCE, EXPR_RULE_TARGET],
@@ -102,8 +103,8 @@ const RULES = [
     files: ['doc/05-接口与设置.md'],
     required: true,
     final: true,
-    from: '仓库的 [`开发工具/`](../开发工具/) 提供两个文件，供使用酒馆助手前端模板（vue + pinia）的项目复制：',
-    to: '本母版已内置以下两个文件（来自 ERA-Heron 的 `开发工具/`），供酒馆助手前端模板（vue + pinia）的项目使用：',
+    from: '仓库的 [`开发工具/`](../开发工具/) 提供三个文件，供使用酒馆助手前端模板（vue + pinia）的项目复制：',
+    to: '本母版已内置以下三个文件（来自 ERA-Heron 的 `开发工具/`），供酒馆助手前端模板（vue + pinia）的项目使用：',
   },
   {
     files: ['doc/05-接口与设置.md'],
@@ -113,16 +114,19 @@ const RULES = [
       '| 文件 | 放到哪里 | 内容 |\n' +
       '| --- | --- | --- |\n' +
       "| [`era.ts`](../开发工具/era.ts) | 与模板的 `mvu.ts` 同一目录（`@util` 别名指向的目录），之后可以 `import { defineEraDataStore } from '@util/era'` | 下表的函数 |\n" +
+      "| [`era_front.ts`](../开发工具/era_front.ts) | 同上，`import { appendFloor } from '@util/era_front'`；自己建楼、自己请求 AI 的同层前端才需要 | 见[同层前端的共用工具](#同层前端的共用工具) |\n" +
       '| [`exported.era.d.ts`](../开发工具/exported.era.d.ts) | 项目根目录（不要放进 `@types/`，酒馆助手模板的依赖升级会清空它） | 全局 `Era` 和 `era:*` 事件的类型声明 |\n',
     to:
       '| 文件 | 位置 | 内容 |\n' +
       '| --- | --- | --- |\n' +
       "| [`util/era.ts`](../../util/era.ts) | 与 `mvu.ts` 同一目录，可以 `import { defineEraDataStore } from '@util/era'` | 下表的函数 |\n" +
+      "| [`util/era_front.ts`](../../util/era_front.ts) | 同上，`import { appendFloor } from '@util/era_front'`；自己建楼、自己请求 AI 的同层前端才需要 | 见[同层前端的共用工具](#同层前端的共用工具) |\n" +
       '| [`exported.era.d.ts`](../../exported.era.d.ts) | 根目录（不要移进 `@types/`，`bump_deps` 会清空它） | 全局 `Era` 和 `era:*` 事件的类型声明 |\n',
   },
 
   // ---- 通用路径：先改链接，再改文字 ----
   { from: '](../开发工具/era.ts)', to: '](../../util/era.ts)' },
+  { from: '](../开发工具/era_front.ts)', to: '](../../util/era_front.ts)' },
   { from: '](../开发工具/exported.era.d.ts)', to: '](../../exported.era.d.ts)' },
   { from: '](./给AI的制卡流程/SKILL.md)', to: `](../../${SKILL_TARGET})` },
   { from: '[README 的安装](../README.md#安装)', to: `[ERA-Heron 的安装说明](${REPO_URL}#安装)` },
@@ -131,6 +135,7 @@ const RULES = [
   { from: SKILL_SOURCE, to: SKILL_TARGET, final: true },
   { from: '给AI的制卡流程/SKILL.md', to: SKILL_TARGET },
   { from: '开发工具/era.ts', to: 'util/era.ts' },
+  { from: '开发工具/era_front.ts', to: 'util/era_front.ts' },
   { from: '开发工具/exported.era.d.ts', to: 'exported.era.d.ts' },
   { from: RULE_FILE_SOURCE, to: RULE_FILE_TARGET },
   { from: EXPR_RULE_SOURCE, to: EXPR_RULE_TARGET },

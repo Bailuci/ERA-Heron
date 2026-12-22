@@ -5,6 +5,7 @@
         2026-11-27 正文前规划：开关与“重新规划最新玩家消息”按钮
         2026-11-27 预设、头部提示词、附带角色信息、请求方式；存为本卡推荐与清除本卡推荐；请求记录
         2026-12-10 重新解析、重新规划前可以填一段只用于这一次的补充要求
+        2026-12-21 最近一次与请求记录显示字数、用时；设置项“固定内容靠前”
         2026-11-27 请求记录与角色卡推荐在规划完成、切换聊天、写入或清除推荐后刷新；记录用稳定的 key；确认写入时列出写入的项；预设条目位置的说明与实现一致
   原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
 -->
@@ -51,6 +52,7 @@
             <span class="era-spacer"></span>
             <span class="era-hint">{{ formatTime(status.last.finishedAt) }}</span>
           </div>
+          <div v-for="line in describeUsage(status.last.usage)" :key="line" class="era-hint xtab-usage">{{ line }}</div>
           <div v-if="status.last.error" class="era-status era-status--error">{{ status.last.error }}</div>
           <ul v-if="status.last.problems?.length" class="xtab-problems">
             <li v-for="(problem, index) in status.last.problems" :key="index">{{ problem }}</li>
@@ -96,6 +98,7 @@
               <span class="era-spacer"></span>
               <span class="era-hint">{{ formatTime(item.finishedAt) }}</span>
             </summary>
+            <div v-for="line in describeUsage(item.usage)" :key="line" class="era-hint xtab-usage">{{ line }}</div>
             <div v-if="item.error" class="era-status era-status--error">{{ item.error }}</div>
             <ul v-if="item.warnings?.length" class="xtab-problems xtab-warnings">
               <li v-for="(warning, i) in item.warnings" :key="i">{{ warning }}</li>
@@ -238,6 +241,13 @@
           <select v-model="(draft as any).EJS预处理" class="era-select">
             <option value="自动">自动（装有提示词模板插件时按该楼的状态渲染）</option>
             <option value="关闭">关闭（发原文）</option>
+          </select>
+        </label>
+        <label class="xform-row">
+          <span>固定内容靠前</span>
+          <select v-model="draft.固定内容靠前" class="era-select">
+            <option value="关闭">关闭（按世界书的顺序）</option>
+            <option value="开启">开启（不变的规则排在变量前面，接口支持缓存时更省）</option>
           </select>
         </label>
         <label v-for="item in NUMBERS" :key="item.key" class="xform-row">
@@ -669,6 +679,16 @@ function pollStatus() {
     console.warn('[ERA] 读取分步更新状态失败', error);
   }
 }
+/** 每个分组一行：发了多少字、收到多少字、用了多久。 */
+function describeUsage(usage: { group: string; requests: number; sent: number; received: number; ms: number }[] = []) {
+  return usage.map(item => {
+    const name = usage.length > 1 ? `${item.group || '默认'}：` : '';
+    const retry = item.requests > 1 ? `，共 ${item.requests} 次请求` : '';
+    const count = (value: number) => value.toLocaleString('zh-CN');
+    return `${name}发送 ${count(item.sent)} 字 · 回复 ${count(item.received)} 字 · 用时 ${(item.ms / 1000).toFixed(1)} 秒${retry}`;
+  });
+}
+
 const elapsed = (start: number) => Math.max(0, Math.round((now.value - start) / 1000));
 
 const promptText = computed(() => formatPrompt(status.value?.last?.prompt));
@@ -858,6 +878,9 @@ onBeforeUnmount(() => clearInterval(timer));
 }
 .era-root .xtab-details .era-code {
   max-height: 320px;
+}
+.era-root .xtab-usage + .xtab-usage {
+  margin-top: 0;
 }
 .era-root .xtab-instruction {
   margin-top: 14px;

@@ -36,7 +36,7 @@ import {
 } from '../utils/message';
 import { readPlanSummary, stripPlanBlock, SUMMARY_TAG, wrapPlanCommands } from './plan_block';
 import { ExtraConfig } from './config';
-import { describeActiveSchema } from './describe';
+import { describeStructure } from './describe';
 import { collectExtraEntries, describeCharacterInfo, ExtraEntry } from './prompt';
 import { isRetryableError, retryDelay } from './runner';
 
@@ -130,7 +130,7 @@ export function buildPlanPrompts(input: PlanInput): { role: 'system' | 'assistan
   }
   // 条目里已经用宏写了变量结构、全部变量时不再附一份（与分步更新的提示词相同），否则每次规划都发两遍
   const uses = (macro: RegExp) => input.entries.some(entry => macro.test(entry.content));
-  const schema = describeActiveSchema();
+  const schema = describeStructure();
   if (schema && !uses(/{{\s*ERA-schema\s*}}/i)) {
     prompts.push({ role: 'system', content: `<变量结构>\n${schema}\n</变量结构>` });
   }

@@ -6,6 +6,7 @@
  *       2026-11-28 钩子看到的指令带只读的 origin / source
  *       2026-11-28 钩子看到的 source 用公开的取值 api / extra
  *       2026-11-28 来源标记不再转换（内部已统一为 api）
+ *       2026-12-21 afterApply 钩子可以看到本楼的改动和来源（changes、changedBy）与工具结果（toolResults）
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -23,6 +24,7 @@
  */
 'use strict';
 
+import type { ToolCallResult } from './tools';
 import { escapeEraData, unescapeEraData } from '../utils/data';
 import { detMath, DetMath } from '../utils/det_math';
 import { Logger } from '../utils/log';
@@ -57,6 +59,38 @@ export interface EraHookCommand {
   source?: 'api' | 'extra';
 }
 
+/** 本楼的一处改动，见 `EraAfterApplyContext.changes`。 */
+export interface EraHookChange {
+  /** 改动的路径，逐层拆开（键名未转义）。 */
+  path: string[];
+  op: 'insert' | 'update' | 'delete';
+  /** 改动前的值；新增时没有。 */
+  old?: any;
+  /** 改动后的值；删除时没有。 */
+  value?: any;
+  /**
+   * 谁改的：`text` 正文或分步更新里的指令，`api` 界面与脚本的旁路写入，`tool` 工具产出的操作，
+   * `hook` 其他钩子，`rule` 字段规则，`schema` 变量结构补的默认值与纠正。
+   */
+  origin: ChangeOrigin;
+  /** `extra` 是分步更新的输出，`api` 是界面用 `Era.applyText` 提交的文本；主模型写在正文里的没有。 */
+  source?: 'extra' | 'api';
+}
+export type ChangeOrigin = 'text' | 'api' | 'tool' | 'hook' | 'rule' | 'schema';
+
+/** 一条日志的来源，由 `patcher.ts` 在执行时记下。 */
+export interface ChangeTag {
+  origin: ChangeOrigin;
+  source?: 'extra' | 'api';
+}
+
+/** 传给 afterApply 钩子的本楼执行情况。 */
+export interface FloorActivity {
+  log: any[];
+  tagOf: (entry: any) => ChangeTag | undefined;
+  toolResults: ToolCallResult[];
+}
+
 export interface EraAfterApplyContext {
   /** 本条消息的 MK，重算时不变；新的 swipe 有新的 MK。 */
   mk: string;
@@ -66,6 +100,15 @@ export interface EraAfterApplyContext {
   stat: any;
   /** 本条消息执行的指令（副本）。`<VariableEdit>` 中的 `{"$expr": "..."}` 叶子原样出现，不是数字。 */
   commands: EraHookCommand[];
+  /** 本楼到这个钩子为止的全部改动，按先后排列（副本，只读）。 */
+  readonly changes: EraHookChange[];
+  /**
+   * 本楼有谁改过这个位置（包括它的上级和下级）；没有人改过时是空数组。
+   * 路径写成 `人物.小明.好感`，键名含 `.` 时写成数组。
+   */
+  changedBy(path: string | string[]): ChangeOrigin[];
+  /** 本楼的工具调用结果，按执行顺序；失败的调用 `ok` 为 `false`（副本，只读）。 */
+  readonly toolResults: ToolCallResult[];
   /** 以 MK 和钩子 id 为种子的确定性随机数 [0, 1)。 */
   random(): number;
   /** 确定性数学函数，用法同 `Math`。不要直接用 `Math.sin/exp/log/pow` 或 `**`：各浏览器的末位可能不同。 */
@@ -100,6 +143,34 @@ export interface RegisteredHook {
 }
 
 const toJson = (value: any): any => JSON.parse(JSON.stringify(value));
+
+/** 把日志转换成钩子看到的改动。 */
+function toChanges(activity: FloorActivity): EraHookChange[] {
+  return activity.log.map(entry => {
+    const tag = activity.tagOf(entry) ?? { origin: 'text' as const };
+    return {
+      path: _.toPath(entry.path).map(key => unescapeEraData(key)),
+      op: entry.op,
+      ...(entry.op === 'insert' ? {} : { old: toHookView(entry.value_old ?? null) }),
+      ...(entry.op === 'delete' ? {} : { value: toHookView(entry.value_new ?? null) }),
+      origin: tag.origin,
+      ...(tag.source === undefined ? {} : { source: tag.source }),
+    };
+  });
+}
+
+/** 有谁改过 `path`。整个替换上级时，只有这个位置的值真的变了才算。 */
+function originsTouching(changes: EraHookChange[], path: string | string[]): ChangeOrigin[] {
+  const target = Array.isArray(path) ? path.map(String) : _.toPath(path);
+  const touched = changes.filter(change => {
+    const n = Math.min(change.path.length, target.length);
+    if (!_.isEqual(change.path.slice(0, n), target.slice(0, n))) return false;
+    if (change.path.length >= target.length) return true;
+    const rest = target.slice(n);
+    return !_.isEqual(_.get(change.old, rest), _.get(change.value, rest));
+  });
+  return _.uniq(touched.map(change => change.origin));
+}
 
 /** 把钩子抛出的任何东西转换成非空的说明。 */
 const describeError = (error: any): string => {
@@ -165,10 +236,21 @@ export function runAfterApplyHook(
   oldStat: any,
   commands: EraCommand[],
   mk: string,
+  activity: FloorActivity = { log: [], tagOf: () => undefined, toolResults: [] },
 ): { finalStat: any; editLog: any[]; error?: string } {
   try {
     const before = toHookView(currentStat);
+    // 多数钩子用不到，第一次读取时才整理
+    const changes = _.once(() => toChanges(activity));
+    const toolResults = _.once(() => toJson(activity.toolResults));
     const ctx: EraAfterApplyContext = {
+      get changes() {
+        return changes();
+      },
+      changedBy: path => originsTouching(changes(), path),
+      get toolResults() {
+        return toolResults();
+      },
       mk,
       old_stat: toHookView(oldStat),
       stat: _.cloneDeep(before),

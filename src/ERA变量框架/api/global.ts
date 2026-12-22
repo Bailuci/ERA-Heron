@@ -14,6 +14,7 @@
  *       2026-11-28 simulate、checkSchema、extra.run、extra.abort 接受楼层号、MK 或对象
  *       2026-11-29 registerEntryFilter 的说明：generate() 发起的生成也算主生成；酒馆助手有 js_generation_requested 时才报告 generateFilters
  *       2026-12-10 Era.extra.run、Era.extra.replan 可以传本次补充要求 instruction
+ *       2026-12-21 新增 Era.getVarsRange
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -66,7 +67,7 @@ import {
   runExtraManually,
   waitForJobs,
 } from '../extra/controller';
-import { describeActiveSchema } from '../extra/describe';
+import { describeStructure } from '../extra/describe';
 import { addEntryFilter, dropEntryFilter, EntryFilter, hasEntryFilter } from '../extra/entry_filter';
 import { addHook, dropHook, hasHook } from './hook_registry';
 import {
@@ -81,7 +82,7 @@ import {
   ToolDefinition,
 } from './tool_registry';
 import { clearActiveSchema, getActiveSchema, RegisterSchemaOptions, setActiveSchema } from './schema_registry';
-import { EraSnapshot, FloorRef, getVarsAt } from './vars_at';
+import { EraSnapshot, FloorRef, getVarsAt, getVarsRange } from './vars_at';
 import type { CommandIssue } from '../core/crud/diagnostics';
 
 const logger = new Logger();
@@ -519,7 +520,7 @@ export const Era = {
   math: detMath,
 
   /** 当前注册的变量结构的文字说明，包含类型、枚举值和范围；没有注册时为空字符串。宏为 `{{ERA-schema}}`。 */
-  describeSchema: describeActiveSchema,
+  describeSchema: describeStructure,
 
   /** 额外模型解析。 */
   extra: {
@@ -630,6 +631,15 @@ export const Era = {
   getVarsAt(where: FloorRef): Promise<EraSnapshot> {
     return getVarsAt(where);
   },
+
+  /**
+   * 一段楼层（含两端，默认全部）各自处理完之后的变量，按先后排列；比逐楼调用 `getVarsAt` 快得多。只读。
+   * 还没有计算到、或日志已折叠又没有存档的楼层不在结果里。
+   * @param pick 只留下每一楼需要的部分，聊天很长时少占内存。
+   * @example
+   * const gold = await Era.getVarsRange(0, -1, floor => floor.statWithoutMeta.主角?.铜钱);
+   */
+  getVarsRange,
 
   /**
    * 同步获取当前最新的变量。与 `era:getCurrentVars` 事件返回的 `stat` / `statWithoutMeta` 一致，

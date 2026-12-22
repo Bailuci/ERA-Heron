@@ -2,10 +2,23 @@
   修改声明（AFPL 第 2(c)(i) 条）：本文件由 Bailuci 新增。
   日期：2026-11-26
   目的：面板“诊断”页：变量结构诊断与一键修复（写入前核对、写入后可撤销），聊天数据体积诊断
+        2026-12-21 列出角色卡的字段规则和写错的地方
   原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
 -->
 <template>
   <div class="dtab">
+    <section v-if="ruleLines.length > 0 || ruleProblems.length > 0" class="era-card">
+      <div class="era-card__head">
+        <span class="era-card__title">字段规则</span>
+        <span class="era-card__sub">角色卡变量“ERA字段规则”里正在生效的规则</span>
+      </div>
+      <ul v-if="ruleLines.length > 0" class="dtab-list">
+        <li v-for="line in ruleLines" :key="line">{{ line }}</li>
+      </ul>
+      <div v-if="ruleProblems.length > 0" class="era-status era-status--error">
+        <div v-for="line in ruleProblems" :key="line">{{ line }}</div>
+      </div>
+    </section>
     <section class="era-card">
       <div class="era-card__head">
         <span class="era-card__title">结构诊断</span>
@@ -188,6 +201,7 @@ import { useUiStore } from '../../store';
 import { preview } from '../../workbench';
 import EraIcon from '../../template/EraIcon.vue';
 import TaskStatus from '../../template/TaskStatus.vue';
+import { describeFieldRules, getFieldRuleProblems, refreshFieldRules } from '../../../core/field_rules';
 
 const store = useUiStore();
 const { armed, confirm } = useConfirm();
@@ -288,6 +302,11 @@ function measure() {
     store.addProblem({ source: '面板', title: '统计聊天数据体积失败', detail: errorText(error) });
   }
 }
+
+// 打开这一页时重新读一遍，作者改完角色卡变量不用先触发同步
+refreshFieldRules();
+const ruleLines = describeFieldRules();
+const ruleProblems = getFieldRuleProblems();
 </script>
 
 <style>

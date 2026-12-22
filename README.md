@@ -8,7 +8,7 @@ ERA（Efficient Rollback Architecture）是一个 [酒馆助手（Tavern Helper�
 
 **ERA-Heron** 是基于 ERA 变量框架二次开发、持续迭代的酒馆助手变量框架；原作者为 [RockingSisyphus（世界的山田）](https://github.com/RockingSisyphus/ERA-EfficientRollbackArchitecture)（原版已转向新架构、不再更新）。ERA-Heron 在原框架上加入了变量结构校验、`<VariablePatch>`、`$expr` 表达式、工具调用、分步更新、正文前规划与全新工作台面板，并且**兼容现有的 ERA 角色卡和聊天记录**。
 
-当前版本：**2.0.14** · [更新日志](更新日志.md) · 许可：[AFPL](LICENSE)（免费使用，不得收费分发）
+当前版本：**2.1.0** · [更新日志](更新日志.md) · 许可：[AFPL](LICENSE)（免费使用，不得收费分发）
 
 **示例卡**：[ERA-Heron示例卡](https://github.com/Bailuci/ERA-Heron-Example)，一张简易的VIBE制作的RPG同层前端卡，ERA 的主要能力都对应一处玩法，附拆卡指南和 ERA 制卡规范。[直接下载](https://github.com/Bailuci/ERA-Heron-Example/releases/latest/download/ERA-Heron-Example.png)。
 
@@ -42,6 +42,7 @@ ERA（Efficient Rollback Architecture）是一个 [酒馆助手（Tavern Helper�
 
 **变量校验、诊断与长聊天优化**
 
+- **字段规则**：在角色卡变量里写一行就能限定好感每回合的涨跌、名字只写一次、列表只留最近几条、物品用完自动消失、上限按公式自动计算，不用写脚本。
 - 可选的变量结构校验（用 zod 编写 schema，规定字段类型、范围与可选值）：通过 `{{ERA-schema}}` 告诉 AI，自动纠正格式并拦下不合法的修改。
 - 面板“诊断”页支持结构诊断与一键修复旧存档、聊天数据体积统计；`{{ERA-issues}}` 可把上一轮没生效的指令原因告诉 AI；提供 `/era-get`、`/era-issues` 斜杠命令。
 - 针对几百楼以上的长聊天，支持旧日志折叠与分段文件存档（写入时自动压缩并校验），在缩小聊天文件的同时仍可回滚和查看旧楼快照。
@@ -67,7 +68,7 @@ ERA（Efficient Rollback Architecture）是一个 [酒馆助手（Tavern Helper�
    也可以不粘贴全文，只写一行（版本号对应 [标签](https://github.com/Bailuci/ERA-Heron/tags)）：
 
    ```js
-   import 'https://testingcf.jsdelivr.net/gh/Bailuci/ERA-Heron@v2.0.14/artifact/bundle.js';
+   import 'https://testingcf.jsdelivr.net/gh/Bailuci/ERA-Heron@v2.1.0/artifact/bundle.js';
    ```
 
    以后升级不用自己改这一行：打开 ERA 面板 → 关于 → **检查更新**，有新版本时会列出更新内容，点“更新”就会把这一行换成新版本并重新加载脚本。不点就不会变。
@@ -148,10 +149,11 @@ flowchart TD
 | [06 分步更新](doc/06-分步更新.md) | 剧情模型只写剧情、另一个模型更新变量、正文前规划、预设组合与按目标楼状态选择条目 |
 | [07 常见问题与排错](doc/07-常见问题与排错.md) | 按现象排查：指令显示出来、变量不变、宏没替换、回滚异常、分步更新与正文前规划失败、旧卡升级、长聊天变慢 |
 | [08 动态提示词](doc/08-动态提示词.md) | 按变量决定发给 AI 的条目和内容：条目过滤器、EJS、ERA 宏、注入；从“脚本改写世界书开关”迁移 |
+| [09 字段规则](doc/09-字段规则.md) | 不写脚本给变量定规矩：每回合限幅、只写一次、最多保留、用完删除、自动计算 |
 | [架构与原理](doc/架构与原理.md) | 面向开发者：内部架构、核心工作流程与源码目录索引 |
 | [给AI的制卡流程](doc/给AI的制卡流程/SKILL.md) | 写给 AI 助手的规范流程，可直接作为 skill 使用 |
 | [示例](doc/示例/) | 状态栏、意图说明、宏、EJS、动态世界书过滤器、常驻面板、变量结构与钩子脚本 |
-| [开发工具](开发工具/) | 前端读写 ERA 变量的 `era.ts` 与全局接口类型声明 `exported.era.d.ts` |
+| [开发工具](开发工具/) | 前端读写 ERA 变量的 `era.ts`、同层前端共用工具 `era_front.ts` 与全局接口类型声明 `exported.era.d.ts` |
 
 ---
 

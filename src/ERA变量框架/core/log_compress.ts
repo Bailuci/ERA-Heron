@@ -3,6 +3,7 @@
  * 日期：2026-11-27
  * 目的：存档段的单楼日志压缩（合并同一路径的更新链，抵消插入后删除），写入前逐楼自检
  *       2026-11-27 插入后删除不再整体抵消，改为保留一条不带旧值的 delete
+ *       2026-12-21 合并时保留删除记录的位置，自检时连键的顺序一起比较
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -12,7 +13,7 @@
  * 合并成一条等效操作（插入后又删除则合并成一条不带旧值的删除，见 `combine`）。
  *
  * 压缩后的日志会被 `expandArchive` 原样还原进 `EditLogs`，供回滚和查询使用。因此写入前逐楼自检：
- * 压缩后的日志与原日志的正向结果、回滚结果都必须 `_.isEqual`，任何一楼不通过就保留该楼的原日志。
+ * 压缩后的日志与原日志的正向结果、回滚结果都必须相同（含键的顺序），任何一楼不通过就保留该楼的原日志。
  */
 'use strict';
 
@@ -53,7 +54,10 @@ function combine(first: any, second: any): any {
   const path = second.path;
   if (!before && !after) return { op: 'delete', path };
   if (!before) return { op: 'insert', path, value_new: after!.value };
-  if (!after) return { op: 'delete', path, value_old: before.value };
+  if (!after) {
+    const at = Number.isInteger(second.at) ? { at: second.at } : {};
+    return { op: 'delete', path, value_old: before.value, ...at };
+  }
   return { op: 'update', path, value_old: before.value, value_new: after.value };
 }
 
@@ -109,7 +113,8 @@ export function compressSegmentLogs(base: any[], logs: Record<string, any>, orde
   const check = (i: number, actual: () => object, expected: () => object) => {
     if (ok[i]) {
       try {
-        ok[i] = _.isEqual(actual(), expected());
+        // 键的顺序也要相同：状态都来自 JSON 往返过的日志，可以直接比较文本
+        ok[i] = JSON.stringify(actual()) === JSON.stringify(expected());
       } catch {
         ok[i] = false;
       }

@@ -8,6 +8,7 @@
  *       2026-11-27 只对以前注册过的名字记 missing，AI 编造的名字不进元数据
  *       2026-11-28 问题说明改用 describeIssue
  *       2026-11-28 记录末尾为空时完全重算仍先回滚；刚发出的玩家消息不再让上一条 AI 楼重算
+ *       2026-12-21 同步开始时读取字段规则；最新一楼有算不出来的自动计算时提示一次
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 'use strict';
@@ -58,6 +59,7 @@ import { findFirstDirtyIndex } from './api_ops';
 import { foldOldLogs, getFoldedIndex, isFastSyncSafe, resolveRecalcStart, rollbackFoldedToInitial } from './compaction';
 import { describeIssue } from './crud/diagnostics';
 import { ApplyVarChangeForMessage } from './crud/patcher';
+import { refreshFieldRules } from './field_rules';
 import { getActiveHooks } from '../api/hook_registry';
 import {
   getExtensionKeys,
@@ -195,6 +197,22 @@ const reportCommandErrors = (errors: CommandErrorPayload['errors'], lastMessageI
   const lines = latest.slice(0, 3).map(describeIssue);
   if (latest.length > 3) lines.push(`……共 ${latest.length} 处`);
   toastr.warning(lines.map(line => _.escape(line)).join('<br>'), '[ERA] 部分变量指令没有生效', { escapeHtml: false });
+};
+
+let lastNotifiedRuleProblems = '';
+
+/** 提示最新一楼里算不出来的“自动计算”；同样的问题只提示一次。 */
+const reportRuleProblems = (problems: string[]) => {
+  const signature = problems.join('|');
+  if (signature === lastNotifiedRuleProblems) return;
+  lastNotifiedRuleProblems = signature;
+  if (problems.length === 0) return;
+  logger.warn('reportRuleProblems', '字段规则里有算不出来的自动计算，保持原值', problems);
+  const lines = problems.slice(0, 3);
+  if (problems.length > 3) lines.push(`……共 ${problems.length} 处`);
+  toastr.warning(lines.map(line => _.escape(line)).join('<br>'), '[ERA] 字段规则的自动计算没有算出来', {
+    escapeHtml: false,
+  });
 };
 
 /**
@@ -345,6 +363,7 @@ export const resyncStateOnHistoryChange = async (
     }
     logger.debug('resyncStateOnHistoryChange', '获取到的 allMessages:', () => allMessages);
 
+    refreshFieldRules();
     const activeExtensions = getActiveExtensions();
     if (lastReplay && lastReplay.chat !== chatId) {
       lastReplay = null;
@@ -535,6 +554,7 @@ export const resyncStateOnHistoryChange = async (
     const commandErrors: CommandErrorPayload['errors'] = [];
     // 本次计算过的 AI 楼的报告（{{ERA-issues}}），写入成功后才记录
     const floorReports: FloorReport[] = [];
+    let latestRuleProblems: string[] = [];
 
     for (let i = recalcStart; i < allMessages.length; i++) {
       // 如果是定向同步，并且已经处理完目标消息，则中止循环
@@ -573,13 +593,8 @@ export const resyncStateOnHistoryChange = async (
       }
 
       // 调用当前消息的变量写入
-      const { finalStat, finalEditLog, schemaRejections, commandIssues, toolResults } = await ApplyVarChangeForMessage(
-        msg,
-        statForRecalc,
-        contextMeta,
-        config,
-        ensuredMkForCurrent ?? undefined,
-      );
+      const { finalStat, finalEditLog, schemaRejections, commandIssues, toolResults, ruleProblems } =
+        await ApplyVarChangeForMessage(msg, statForRecalc, contextMeta, config, ensuredMkForCurrent ?? undefined);
       for (const rejection of schemaRejections) {
         schemaErrors.push({ mk: ensuredMkForCurrent, message_id: i, ...rejection });
       }
@@ -593,6 +608,7 @@ export const resyncStateOnHistoryChange = async (
         );
       }
 
+      if (i === allMessages.length - 1) latestRuleProblems = ruleProblems;
       newSelectedMks[i] = ensuredMkForCurrent;
       // 没有记录时也记 0，这样同步期间新写入的内容仍会被视为尚未执行
       if (ensuredMkForCurrent) {
@@ -684,6 +700,7 @@ export const resyncStateOnHistoryChange = async (
 
     reportSchemaErrors(schemaErrors, allMessages.length - 1);
     reportCommandErrors(commandErrors, allMessages.length - 1);
+    reportRuleProblems(latestRuleProblems);
     checkLatestSchema(getActiveSchema()?.schema, statForRecalc, chatId, {
       mk: newSelectedMks[allMessages.length - 1] ?? null,
       message_id: allMessages.length - 1,

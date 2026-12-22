@@ -5,6 +5,7 @@
  *       2026-11-26 按聊天的解析版本解析正文（新聊天遮蔽思考块、可只认指令外层标签内的指令）
  *       2026-11-27 问题与拦截记录带上指令的来源标记 source（额外模型输出、旁路写入），只用于报告；执行工具调用 <EraFCall>，表达式可调用自定义公式函数
  *       2026-11-27 按聊天的解析版本把保护规则传给各指令
+ *       2026-12-21 字段规则；记下每处改动的来源给钩子用；删除记录补上原来的位置
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -42,9 +43,11 @@ import { processDeleteBlocks } from './delete';
 import { processInsertBlocks } from './insert/insert';
 import { interleaveApiOps } from '../api_ops';
 import { getParseOptions, isStrictProtection } from '../version';
-import { runAfterApplyHook, runBeforeApplyHook } from '../hooks';
+import { AiWriteGuard, applyUpkeepRules, getFieldRules, isAiCommand, type RuleStep } from '../field_rules';
+import { type ChangeTag, runAfterApplyHook, runBeforeApplyHook } from '../hooks';
 import { runToolCall, TOOL_MAX_CALLS_PER_FLOOR, ToolCallResult } from '../tools';
 import { applySchemaToBlock, normalizeStat, SchemaCheckResult, SchemaRejection } from '../schema';
+import { markDeletePositions } from '../timetravel';
 import { CommandIssue } from './diagnostics';
 import { processPatchBlocks } from './patch';
 import { EditExprContext, processEditBlocks } from './update';
@@ -164,6 +167,8 @@ export const ApplyVarChangeForMessage = async (
   commandIssues: CommandIssue[];
   /** 本楼的工具调用结果，按执行顺序。 */
   toolResults: ToolCallResult[];
+  /** 字段规则里算不出来的公式。 */
+  ruleProblems: string[];
 }> => {
   logger.debug('ApplyVarChangeForMessage (Pure)', `开始计算消息 (ID: ${msg.message_id})...`);
   const mk = ensuredMk || readMessageKey(msg);
@@ -192,6 +197,12 @@ export const ApplyVarChangeForMessage = async (
 
     let currentStat = initialStat;
     const accumulatedLogs: any[] = [];
+    /** 每条日志是谁写的，供 afterApply 钩子的 `changes` 使用；只在本次计算中有效，不保存。 */
+    const tags = new Map<any, ChangeTag>();
+    const record = (entries: any[], tag: ChangeTag) => {
+      for (const entry of entries) tags.set(entry, tag);
+      accumulatedLogs.push(...entries);
+    };
     // `@路径` 读的是本楼开始前的值：早于本楼所有旁路写入，也早于本楼的 schema 默认值补全
     const exprContextFor = createExprContexts(mk, initialStat);
 
@@ -225,7 +236,45 @@ export const ApplyVarChangeForMessage = async (
       const check = normalizeStat(activeSchema.schema, currentStat, activeSchema);
       reportSchemaSkip(check);
       currentStat = check.finalStat;
-      accumulatedLogs.push(...check.editLog);
+      record(check.editLog, { origin: 'schema' });
+    };
+
+    // 字段规则（角色卡变量“ERA字段规则”）；没有规则时以下逻辑全部跳过。
+    // `每回合`、`只写一次` 只约束 AI：玩家消息里的指令来自界面或正文前规划，不受限。
+    const rules = getFieldRules();
+    const guard = rules.length > 0 && !isUserMessage(msg) ? new AiWriteGuard(rules, initialStat) : null;
+    const ruleProblems: string[] = [];
+    /** 采用规则算出的结果；同样要符合变量结构。 */
+    const applyRuleStep = (step: RuleStep) => {
+      if (step.log.length === 0) return;
+      if (activeSchema) {
+        const check = applySchemaToBlock(activeSchema.schema, currentStat, step.stat, step.log, activeSchema);
+        reportSchemaSkip(check);
+        if (check.rejections.length > 0) {
+          logger.warn(
+            'ApplyVarChangeForMessage (Pure)',
+            '字段规则的以下修改不符合变量结构，已被拦截',
+            check.rejections,
+          );
+        }
+        currentStat = check.finalStat;
+        record(check.editLog, { origin: 'rule' });
+        return;
+      }
+      currentStat = step.stat;
+      record(step.log, { origin: 'rule' });
+    };
+    const upkeep = () => {
+      if (rules.length === 0 || isStatEmpty()) return;
+      applyRuleStep(
+        applyUpkeepRules(
+          rules,
+          currentStat,
+          initialStat,
+          ((ruleProblems.length = 0), ruleProblems),
+          createExprFnResolver(),
+        ),
+      );
     };
 
     logger.debug('ApplyVarChangeForMessage (Pure)', '开始按顺序处理指令...', commands);
@@ -349,6 +398,10 @@ export const ApplyVarChangeForMessage = async (
 
       // 更新当前状态，为下一条指令做准备
       currentStat = result.finalStat;
+      const tag: ChangeTag = {
+        origin: command.origin ?? 'text',
+        ...(command.source ? { source: command.source } : {}),
+      };
       // 累积日志。旁路写入对同一路径的连续 update 合并成一条，回滚与正向应用的结果不变；正文指令的日志不合并。
       for (const entry of result.editLog ?? []) {
         const last = accumulatedLogs[accumulatedLogs.length - 1];
@@ -362,11 +415,13 @@ export const ApplyVarChangeForMessage = async (
         ) {
           lastApiEntry = { ...last, value_new: entry.value_new };
           accumulatedLogs[accumulatedLogs.length - 1] = lastApiEntry;
+          tags.set(lastApiEntry, tag);
         } else {
-          accumulatedLogs.push(entry);
+          record([entry], tag);
           lastApiEntry = isApi ? entry : null;
         }
       }
+      if (guard && !guard.idle) applyRuleStep(guard.afterCommand(currentStat, isAiCommand(command)));
     };
     for (const command of commands) await applyCommand(command);
 
@@ -374,12 +429,19 @@ export const ApplyVarChangeForMessage = async (
     //    - 放在最后做，是为了不让默认值抢在同一条消息后面的 <VariableInsert> 之前占位。
     //    - 没有指令的消息同样会执行，这样刚注册的 schema 能立即生效。
     normalizeWithSchema();
+    // 字段规则在钩子之前执行，钩子看到的是限幅、清理、计算之后的值
+    if (guard && !guard.idle) applyRuleStep(guard.settle(currentStat));
+    upkeep();
 
     // 4. 执行 afterApply 钩子。变量为空时不执行：此时变量还没被开场白初始化，
     //    提前写入会让之后的 <VariableInsert> 因路径已存在而被忽略。
     const afterHooks = allowHooks && !isStatEmpty() ? getActiveHooks('after') : [];
     for (const hook of afterHooks) {
-      const result = runAfterApplyHook(hook, currentStat, initialStat, commands, mk);
+      const result = runAfterApplyHook(hook, currentStat, initialStat, commands, mk, {
+        log: accumulatedLogs,
+        tagOf: entry => tags.get(entry),
+        toolResults,
+      });
       if (result.error) {
         reportHookError(hook, result.error);
         continue;
@@ -402,17 +464,28 @@ export const ApplyVarChangeForMessage = async (
         nextLog = check.editLog;
       }
       currentStat = nextStat;
-      accumulatedLogs.push(...nextLog);
+      record(nextLog, { origin: 'hook' });
     }
-    // 补回被钩子删掉的默认值
-    if (afterHooks.length > 0) normalizeWithSchema();
+    // 补回被钩子删掉的默认值；钩子可能改了公式用到的字段、用光了物品，规则再执行一遍
+    if (afterHooks.length > 0) {
+      normalizeWithSchema();
+      upkeep();
+    }
 
     // 5. 返回最终计算结果
     logger.debug('ApplyVarChangeForMessage (Pure)', '所有指令处理完成', {
       finalStat: currentStat,
       finalEditLog: accumulatedLogs,
     });
-    return { finalStat: currentStat, finalEditLog: accumulatedLogs, mk, schemaRejections, commandIssues, toolResults };
+    return {
+      finalStat: currentStat,
+      finalEditLog: markDeletePositions(initialStat, accumulatedLogs),
+      mk,
+      schemaRejections,
+      commandIssues,
+      toolResults,
+      ruleProblems,
+    };
   } catch (err: any) {
     logger.error('ApplyVarChangeForMessage (Pure)', `变量计算异常: ${err?.message || err}`, {
       error: err,
@@ -421,6 +494,14 @@ export const ApplyVarChangeForMessage = async (
       meta,
     });
     // 在异常情况下，返回未修改的初始状态和空日志，以防止破坏后续流程。
-    return { finalStat: initialStat, finalEditLog: [], mk, schemaRejections: [], commandIssues: [], toolResults: [] };
+    return {
+      finalStat: initialStat,
+      finalEditLog: [],
+      mk,
+      schemaRejections: [],
+      commandIssues: [],
+      toolResults: [],
+      ruleProblems: [],
+    };
   }
 };

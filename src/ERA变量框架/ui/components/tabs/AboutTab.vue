@@ -150,6 +150,7 @@ const DOCS = [
   { file: '06-分步更新.md', title: '06 分步更新', desc: '用额外模型更新变量' },
   { file: '07-常见问题与排错.md', title: '07 常见问题与排错', desc: '变量不更新、宏没替换、找不到面板' },
   { file: '08-动态提示词.md', title: '08 动态提示词', desc: 'EJS、条目过滤器与按变量切换提示词' },
+  { file: '09-字段规则.md', title: '09 字段规则', desc: '每回合限幅、只写一次、自动计算等' },
 ];
 const docUrl = (file: string) => `${ERA_REPOSITORY}/blob/main/doc/${encodeURIComponent(file)}`;
 

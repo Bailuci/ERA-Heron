@@ -10,6 +10,7 @@
  *       2026-11-28 EJS 渲染环境带上用途
  *       2026-11-30 这一轮的玩家消息放进“最新剧情”（玩家的行动），开头的要求相应改为玩家行动和回复都算
  *       2026-12-10 重新解析时可以附一段只用于这一次的补充要求（本次补充要求）
+ *       2026-12-21 “固定内容靠前”：条目带上是否每次都一样的标记（fixed），开启时把固定的排在前面
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -36,7 +37,7 @@ import { removeMetaFields } from '../utils/era_data';
 import { Logger } from '../utils/log';
 import { extractExecutedBlocks, getMessageContent, isUserMessage, stripCommandBlocks } from '../utils/message';
 import { ExtraConfig } from './config';
-import { describeActiveSchema, describeExprFns, describeTools } from './describe';
+import { describeStructure, describeExprFns, describeTools } from './describe';
 import { findPlanBlock, readPlanSummary } from './plan_block';
 import { createEjsRenderer, Decorator, EjsRenderer, getEjsEngine, isSpecialEntry, parseDecorators } from './ejs';
 import { applyEntryFilters, EntryFilterContext, getActiveEntryFilters } from './entry_filter';
@@ -80,6 +81,21 @@ export interface ExtraEntry {
    * 顺序与主生成一致：酒馆宏、EJS 都早于 ERA 宏。
    */
   rendered?: boolean;
+  /** 每次请求都会发、原文也不变的条目：常驻（蓝灯）、没有被过滤器或 EJS 处理过。内容里有没有变量宏另外判断。 */
+  fixed?: boolean;
+}
+
+/** 除 `{{user}}`、`{{char}}` 外的宏都可能每次不同（变量、时间、随机数等）。 */
+const hasChangingMacro = (text: string): boolean =>
+  (text.match(/{{[^{}]*}}/g) ?? []).some(macro => !/^{{\s*(user|char)\s*}}$/i.test(macro));
+
+/**
+ * 开启“固定内容靠前”时条目的先后：共用的固定条目 → 本分组的固定条目 → 其余。同类之间保持世界书的顺序。
+ * 共用的在最前面，各分组的请求开头也就相同。
+ */
+function orderForCache(entries: ExtraEntry[]): { fixed: ExtraEntry[]; changing: ExtraEntry[] } {
+  const [fixed, changing] = _.partition(entries, entry => entry.fixed === true && !hasChangingMacro(entry.content));
+  return { fixed: _.sortBy(fixed, entry => (entry.group === '' ? 0 : 1)), changing };
 }
 
 const matchesKey = (key: string | RegExp, text: string): boolean => {
@@ -171,6 +187,8 @@ interface Candidate {
   content: string;
   /** 过滤器替换后的内容。 */
   replaced?: string;
+  /** 见 `ExtraEntry.fixed`。 */
+  fixed: boolean;
 }
 
 /**
@@ -226,6 +244,7 @@ export async function collectExtraEntries(text: string, options: CollectOptions 
         decorators: parsed.decorators,
         content: parsed.content,
         replaced,
+        fixed: decision === 'default' && replaced === undefined && entry.strategy.type === 'constant',
       });
     }
   }
@@ -243,7 +262,7 @@ export async function collectExtraEntries(text: string, options: CollectOptions 
     }
     if (!engine) {
       // 不渲染 EJS 时与以前一样发原文
-      if (item.content.trim()) result.push({ ...base, content: item.content });
+      if (item.content.trim()) result.push({ ...base, content: item.content, fixed: item.fixed });
       continue;
     }
     if (isSpecialEntry(entry.name, item.decorators)) continue;
@@ -273,7 +292,7 @@ export async function collectExtraEntries(text: string, options: CollectOptions 
       }
     }
     if (!needsRender) {
-      if (item.content.trim()) result.push({ ...base, content: item.content });
+      if (item.content.trim()) result.push({ ...base, content: item.content, fixed: item.fixed && !condition });
       continue;
     }
     if (!renderer) continue;
@@ -411,9 +430,12 @@ export function buildExtraPrompts(input: PromptInput): { role: 'system' | 'assis
   const prompts: { role: 'system' | 'assistant' | 'user'; content: string }[] = [
     { role: 'system', content: buildHeader(allowPatch, tools !== '') },
   ];
-  for (const entry of selected) {
-    prompts.push({ role: 'system', content: renderEntry(entry) });
-  }
+  const { fixed, changing } =
+    config.固定内容靠前 === '开启' ? orderForCache(selected) : { fixed: selected, changing: [] };
+  const pushEntries = (list: ExtraEntry[]) => {
+    for (const entry of list) prompts.push({ role: 'system', content: renderEntry(entry) });
+  };
+  pushEntries(fixed);
   if (config.附带角色信息 === '开启') {
     const info = describeCharacterInfo();
     if (info) prompts.push({ role: 'system', content: info });
@@ -431,10 +453,11 @@ ${tools}
   if (exprFns && !selected.some(entry => /{{\s*ERA-exprFns\s*}}/i.test(entry.content))) {
     prompts.push({ role: 'system', content: exprFns });
   }
-  const schema = describeActiveSchema();
+  const schema = describeStructure();
   if (schema && !selected.some(entry => /{{\s*ERA-schema\s*}}/i.test(entry.content))) {
     prompts.push({ role: 'system', content: `<变量结构>\n${schema}\n</变量结构>` });
   }
+  pushEntries(changing);
   if (!selected.some(entry => /{{\s*ERA(-withmeta)?\s*:\s*\$ALLDATA\s*}}/i.test(entry.content))) {
     prompts.push({ role: 'system', content: `<当前变量>\n${JSON.stringify(statWithoutMeta)}\n</当前变量>` });
   }

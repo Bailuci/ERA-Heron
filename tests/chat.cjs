@@ -6,6 +6,7 @@
  *       2026-11-27 tools、expr_fns 选项注册工具与公式函数（重放的宿主同样注册）；假的酒馆文件接口（折叠日志存档）移到这里
  *       2026-11-27 模拟的 getChatMessages 与酒馆助手一致，把越界的楼层号夹到首尾楼
  *       2026-11-28 getChatMessages / setChatMessages 照酒馆助手的实现重写（范围、选项、不存在的楼层）
+ *       2026-12-21 character 选项：角色卡变量（重放的宿主同样使用）
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 一个只有内存状态的假聊天，用来驱动真实的同步流程。
@@ -20,7 +21,7 @@ function create_chat(options = {}) {
   // legacy：模拟 1.6 及更早建立的聊天（元数据不为空、没有解析版本标记）
   const initial = () => (options.legacy ? { ERAMetaData: { EditLogs: {} } } : {});
   let variables = initial();
-  const others = {}; // 全局变量、脚本变量等
+  const others = options.character ? { character: plain(options.character) } : {}; // 全局变量、脚本变量等
   let fresh = null;
   let writes = 0;
   const host = create_host(

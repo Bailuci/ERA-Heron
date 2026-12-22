@@ -3,6 +3,7 @@
  * 日期：2026-11-25 至 2026-11-26
  * 目的：新增可选的变量结构 schema 校验与全局接口 Era；修复 update 日志记录过期旧值导致的回滚错误；删除无人调用的 calculateStatForward；批量快照可从指定起始状态开始
  * 2026-11-27：导出 applyRollback，供存档日志压缩自检
+ *       2026-12-21 删除记录带上原来的位置（at），回滚后键的顺序与删除前一致
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -29,6 +30,48 @@ const logger = new Logger();
 // ==================================================================
 
 /**
+ * 把删掉的键放回它原来的位置（`entry.at`）。直接 `_.set` 会把它排到最后，列表的显示顺序和发给 AI 的变量顺序都会变。
+ * @returns 位置无法还原（上级不是对象、键已经存在）时返回 `false`，由调用方照旧写回。
+ */
+function restoreKeyAt(stat: any, path: string, entry: any): boolean {
+  const segs = _.toPath(path);
+  const key = segs[segs.length - 1];
+  const parent = segs.length > 1 ? _.get(stat, segs.slice(0, -1)) : stat;
+  if (!_.isPlainObject(parent) || _.has(parent, [key]) || typeof entry.value_old === 'undefined') return false;
+  const after = Object.keys(parent).slice(entry.at);
+  const values = after.map(name => parent[name]);
+  for (const name of after) delete parent[name];
+  parent[key] = _.cloneDeep(entry.value_old);
+  after.forEach((name, i) => (parent[name] = values[i]));
+  return true;
+}
+
+/**
+ * 给一楼日志里的删除记录补上被删的键原来排在第几位（`at`），供回滚时放回原处。
+ * 日志由多处产生（指令、schema 纠正、钩子、字段规则），中途还可能被取舍，因此在整楼算完之后统一补。
+ * 原本就排在最后的不记。更早的 ERA 不认识 `at`，会忽略它。
+ * @param stat 本楼开始前的变量（不会被修改）。
+ */
+export function markDeletePositions(stat: any, log: any[]): any[] {
+  if (!log.some(entry => entry?.op === 'delete')) return log;
+  let state: any = _.cloneDeep(stat ?? {});
+  return log.map(entry => {
+    let result = entry;
+    if (entry?.op === 'delete') {
+      const segs = _.toPath(entry.path);
+      const parent = segs.length > 1 ? _.get(state, segs.slice(0, -1)) : state;
+      if (_.isPlainObject(parent)) {
+        const keys = Object.keys(parent);
+        const index = keys.indexOf(segs[segs.length - 1]);
+        if (index >= 0 && index < keys.length - 1) result = { ...entry, at: index };
+      }
+    }
+    state = applyForward(state, [entry]);
+    return result;
+  });
+}
+
+/**
  * 对一个 stat 对象应用反向的 EditLog。这是一个纯函数。
  * @param stat - 起始状态对象。
  * @param log - 要反向应用的 EditLog 数组。
@@ -46,6 +89,8 @@ export function applyRollback(stat: object, log: any[]): object {
     if (op === 'insert') {
       // 对于“插入”操作，回滚即为“删除”。
       _.unset(stat, path);
+    } else if (op === 'delete' && Number.isInteger(entry.at) && restoreKeyAt(stat, path, entry)) {
+      // 已放回原来的位置
     } else if (op === 'update' || op === 'delete') {
       // 对于“更新”或“删除”操作，回滚即为恢复到“旧值”。
       if (typeof entry.value_old === 'undefined') {

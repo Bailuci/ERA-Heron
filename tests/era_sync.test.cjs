@@ -4,6 +4,7 @@
  * 目的：测试：拆出测试宿主，新增同步层随机对拍测试；新增脚本设置“日志保留楼层数”；修复“复制消息”产生重复 MK 导致的状态错误；新增更新钩子 Era.onBeforeApply / Era.onAfterApply等；随机对拍加入“移动后直接删除”和含指令的用户消息；同步失败路径、快照口径、写入次数等测试；随机对拍加入表达式 $expr（random、roll、@）与新建表达式的 beforeApply 钩子；随机对拍检查 {{ERA-issues}} 的缓存与从头重放一致（2026-11-26）
  *       2026-11-26 随机对拍加入思考块、指令外层标签、Era.applyText 的旁路写入，覆盖新聊天与旧聊天两种解析版本
  *       2026-11-27 随机对拍加入分步更新写入的 <era_extra>（外层标签、未闭合的思考标签、值里的思考标签字样），新聊天中检查它确实生效
+ *       2026-12-21 随机对拍连键的顺序一起比较；新增带字段规则的变体
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // ERA 同步层（resyncStateOnHistoryChange）测试：用内存中的假聊天和假聊天变量驱动真实源码。
@@ -503,7 +504,10 @@ async function fuzz(seed, options) {
     }
     await c.sync(...args);
     const where = `seed ${seed} 第 ${step} 步: ${trace.join(' ')}`;
-    assert.deepEqual(plain(c.stat()), plain(await c.replay()), where);
+    const replayed_stat = await c.replay();
+    assert.deepEqual(plain(c.stat()), plain(replayed_stat), where);
+    // 键的顺序也要一致：它决定列表的显示顺序和发给 AI 的变量顺序
+    assert.equal(JSON.stringify(c.stat()), JSON.stringify(replayed_stat), `键的顺序 ${where}`);
     // {{ERA-issues}} 只是缓存：按 MK 查到的最新 AI 楼报告必须与从头重放的一致
     const mine = c.host.load_src('core/latest_report').getLatestReport();
     const replayed = c.replay_host().load_src('core/latest_report').getLatestReport();
@@ -576,7 +580,36 @@ const FuzzBeforeHooks = [
   ],
 ];
 
+/** 覆盖全部种类的字段规则（角色卡变量“ERA字段规则”）。 */
+const FuzzRules = {
+  character: {
+    ERA字段规则: {
+      b: { 每回合: [-2, 1] },
+      'a.x': { 每回合: 3 },
+      c: { 只写一次: true },
+      a: { 最多保留: 2 },
+      '*.y': { 用完删除: 'z' },
+      '*.w': { 用完删除: true },
+      d: { 自动计算: 'b * 2 + 1' },
+    },
+  },
+};
+
 for (const [name, options, seeds] of [
+  ['字段规则', { ...FuzzRules }, 40],
+  ['字段规则 + 钩子 + 折叠', { ...FuzzRules, hooks: FuzzHooks, settings: { 日志保留楼层数: 2 } }, 25],
+  ['字段规则 + schema', { ...FuzzRules, schema: FuzzSchema }, 20],
+  [
+    '字段规则 + 思考块 + 分步更新 + 存档压缩',
+    {
+      ...FuzzRules,
+      text: { think: true, extra: true },
+      archive: true,
+      dense: true,
+      settings: { 日志保留楼层数: 2, 折叠日志存档: true },
+    },
+    25,
+  ],
   ['表达式 + 两种钩子', { hooks: FuzzHooks, before_hooks: FuzzBeforeHooks }, 30],
   ['表达式 + beforeApply 钩子 + 折叠', { before_hooks: FuzzBeforeHooks, settings: { 日志保留楼层数: 2 } }, 20],
   ['钩子', { hooks: FuzzHooks }, 40],

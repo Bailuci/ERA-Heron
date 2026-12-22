@@ -12,7 +12,7 @@
 'use strict';
 
 import { describeLatestIssues, describeLatestToolResults } from '../core/latest_report';
-import { describeActiveSchema, describeExprFns, describeTools } from '../extra/describe';
+import { describeStructure, describeExprFns, describeTools } from '../extra/describe';
 import { unescapeEraData } from '../utils/data';
 import { getEraData, removeMetaFields } from '../utils/era_data';
 import { Logger } from '../utils/log';
@@ -51,7 +51,7 @@ export function parseEraMacros(
   if (!/{{\s*ERA/i.test(text)) {
     return text;
   }
-  text = text.replace(/{{\s*ERA-schema\s*}}/gi, () => describeActiveSchema());
+  text = text.replace(/{{\s*ERA-schema\s*}}/gi, () => describeStructure());
   // 最新 AI 楼中主模型写错的指令和原因；没有问题时为空
   text = text.replace(/{{\s*ERA-issues\s*}}/gi, () => (options.issues === false ? '' : describeLatestIssues()));
   text = text.replace(/{{\s*ERA-tools\s*}}/gi, () => describeTools());

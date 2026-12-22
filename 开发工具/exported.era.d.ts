@@ -18,6 +18,7 @@
  *       2026-11-29 条目过滤器的说明：generate() 发起的生成也算主生成
  *       2026-12-03 条目过滤器 ctx.text 的说明：generate() 发起时包括本回合的玩家输入
  *       2026-12-10 Era.extra.run、Era.extra.replan 的 options.instruction（本次补充要求）
+ *       2026-12-21 afterApply 钩子的 changes、changedBy、toolResults；Era.getVarsRange
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 declare namespace Era {
@@ -314,6 +315,8 @@ declare namespace Era {
       prompt?: Array<{ group: string; messages: { role: string; content: string }[] }>;
       /** 最后一次的原始回复; 多个分组时每组前面有一行 `【分组 名字】` */
       rawReply?: string;
+      /** 每个分组的字数 (字符数, 含重试)、用时 (毫秒) 与请求次数 (2.1.0 起) */
+      usage?: { group: string; requests: number; sent: number; received: number; ms: number }[];
       finishedAt: number;
       status: ExtraResultStatus;
       problems: string[];
@@ -334,6 +337,8 @@ declare namespace Era {
       /** 实际发送的提示词 (含头部提示词与预设条目), 每个分组保留最后一次请求; 规划的分组名为 `规划` */
       prompt?: Array<{ group: string; messages: { role: string; content: string }[] }>;
       rawReply?: string;
+      /** 每个分组的字数 (字符数, 含重试)、用时 (毫秒) 与请求次数 (2.1.0 起) */
+      usage?: { group: string; requests: number; sent: number; received: number; ms: number }[];
       finishedAt: number;
       problems: string[];
       warnings: string[];
@@ -432,6 +437,25 @@ declare namespace Era {
     resync?: boolean;
   };
 
+  /**
+   * 谁改的: `text` 正文或分步更新里的指令, `api` 界面与脚本的旁路写入, `tool` 工具产出的操作,
+   * `hook` 其他钩子, `rule` 字段规则, `schema` 变量结构补的默认值与纠正
+   */
+  type ChangeOrigin = 'text' | 'api' | 'tool' | 'hook' | 'rule' | 'schema';
+
+  type HookChange = {
+    /** 改动的路径, 逐层拆开 */
+    path: string[];
+    op: 'insert' | 'update' | 'delete';
+    /** 改动前的值; 新增时没有 */
+    old?: any;
+    /** 改动后的值; 删除时没有 */
+    value?: any;
+    origin: ChangeOrigin;
+    /** `extra` 是分步更新的输出, `api` 是界面用 `Era.applyText` 提交的文本 */
+    source?: 'extra' | 'api';
+  };
+
   type AfterApplyContext = {
     /** 本条消息的 MK, 重算时不变 */
     mk: string;
@@ -441,13 +465,22 @@ declare namespace Era {
     stat: any;
     /** 本条消息执行的指令 (副本) */
     commands: HookCommand[];
+    /** 本楼到这个钩子为止的全部改动, 按先后排列 (2.1.0 起, 功能标识 `hookChanges`; 只读) */
+    readonly changes: HookChange[];
+    /**
+     * 本楼有谁改过这个位置, 含它的上级和下级; 没有时是空数组 (2.1.0 起, 功能标识 `hookChanges`).
+     * 路径写成 `人物.小明.好感`, 键名含 `.` 时写成数组
+     */
+    changedBy: (path: string | string[]) => ChangeOrigin[];
+    /** 本楼的工具调用结果, 按执行顺序; 失败的调用 `ok` 为 `false` (2.1.0 起, 功能标识 `hookChanges`; 只读) */
+    readonly toolResults: ToolCallResult[];
     /** 确定性随机数, 重算时序列相同 */
     random: () => number;
     /** 确定性数学函数, 用法同 `Math` */
     math: DetMath;
   };
 
-  type BeforeApplyContext = Omit<AfterApplyContext, 'stat' | 'commands'> & {
+  type BeforeApplyContext = Omit<AfterApplyContext, 'stat' | 'commands' | 'changes' | 'changedBy' | 'toolResults'> & {
     /**
      * 从正文中解析出的指令, 可原地修改、删除、追加, 或整体赋值给 `ctx.commands`, 修改会生效.
      * `<VariableEdit>` 中的 `{"$expr": "..."}` 叶子原样出现 (尚未求值)
@@ -646,6 +679,16 @@ declare const Era: {
    * const { statWithoutMeta } = await Era.getVarsAt(getCurrentMessageId());
    */
   getVarsAt: (where: Era.FloorRef) => Promise<Era.Snapshot>;
+  /**
+   * 一段楼层 (含两端, 默认全部) 各自处理完之后的变量, 按先后排列; 比逐楼调用 `getVarsAt` 快得多 (2.1.0 起, 功能标识 `getVarsRange`).
+   * 还没有计算到、或日志已折叠又没有存档的楼层不在结果里. `pick` 只留下每一楼需要的部分, 聊天很长时少占内存
+   * @example
+   * const gold = await Era.getVarsRange(0, -1, floor => floor.statWithoutMeta.主角?.铜钱);
+   */
+  getVarsRange: {
+    (from?: Era.FloorRef, to?: Era.FloorRef): Promise<Era.Snapshot[]>;
+    <T>(from: Era.FloorRef, to: Era.FloorRef, pick: (snapshot: Era.Snapshot) => T): Promise<T[]>;
+  };
 };
 
 interface ListenerType {

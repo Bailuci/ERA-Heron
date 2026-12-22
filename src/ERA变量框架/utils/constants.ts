@@ -16,6 +16,7 @@
  *       2026-12-07 版本号 2.0.12
  *       2026-12-07 版本号 2.0.13
  *       2026-12-10 ERA_FEATURES 登记 extraInstruction；版本号 2.0.14
+ *       2026-12-21 ERA_FEATURES 登记 fieldRules、hookChanges、getVarsRange；版本号 2.1.0
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -53,7 +54,7 @@
 import { z } from 'zod';
 
 /** ERA-Heron（基于 ERA 变量框架二次开发）的版本号。 */
-export const ERA_VERSION = '2.0.14';
+export const ERA_VERSION = '2.1.0';
 
 /**
  * 当前版本提供的功能，供角色卡用 `Era.features.includes(...)` 判断，参见 `Era.features`。
@@ -111,6 +112,12 @@ export const ERA_FEATURES: readonly string[] = [
   'generateFilters',
   /** `Era.extra.run` / `Era.extra.replan` 接受只用于这一次的补充要求 `options.instruction`（2.0.14 起）。 */
   'extraInstruction',
+  /** 角色卡变量 `ERA字段规则`：每回合、只写一次、最多保留、用完删除、自动计算（2.1.0 起）。 */
+  'fieldRules',
+  /** afterApply 钩子的 `ctx.changes`、`ctx.changedBy`、`ctx.toolResults`（2.1.0 起）。 */
+  'hookChanges',
+  /** `Era.getVarsRange`：一次取一段楼层的变量（2.1.0 起）。 */
+  'getVarsRange',
 ];
 
 /** ERA-Heron 仓库。 */

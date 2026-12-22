@@ -5,6 +5,7 @@
  *       2026-11-27 预设、头部提示词、附带角色信息、流式请求、存为本卡推荐与 status().history 的测试
  *       2026-11-27 主生成标记卡住、规划摘要的配对注入、切换聊天后丢弃旧聊天的结果、跟随角色卡时保留卡里的变量更新方式
  *       2026-12-10 重新解析的本次补充要求
+ *       2026-12-21 固定内容靠前；请求记录的用量
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 等待式写入、试算、变量结构说明与额外模型解析。
@@ -1823,6 +1824,80 @@ test('本次补充要求：附在更新提示词的最后，要求输出完整�
   const grouped = last(buildExtraPrompts(input({ group: '身心', instruction: '加一项状态' })));
   assert.match(grouped, /只负责“身心”分组/);
   assert.doesNotMatch(with_note, /只负责/, '不分组时不需要这句');
+});
+
+test('固定内容靠前：不变的规则排到带变量的条目前面，共用的在最前；关闭时按原来的顺序；内容一样多', () => {
+  const env = create_env();
+  const { buildExtraPrompts } = env.load('extra/prompt');
+  const item = (name, content, extra = {}) => ({ name, content, order: 0, group: '', fixed: true, ...extra });
+  const input = mode => ({
+    messages: [{ message_id: 0, role: 'assistant', mes: '剧情' }],
+    entries: [
+      item('变量', '变量 {{ERA:$ALLDATA}}'),
+      item('时间', '现在 {{time}}'),
+      item('组规则', '组规则', { group: '身心' }),
+      item('绿灯', '绿灯条目', { fixed: false }),
+      item('长规则', '长规则 {{user}}'),
+    ],
+    group: '身心',
+    stat: { 金币: 3 },
+    executed: '',
+    config: { 聊天楼层数: 2, 附加要求: '', 固定内容靠前: mode },
+  });
+  const contents = mode => plain(buildExtraPrompts(input(mode)).map(p => p.content));
+  const heads = mode =>
+    contents(mode)
+      .slice(1, -1)
+      .map(text => text.slice(0, 2));
+  assert.deepEqual(heads('关闭'), ['变量', '现在', '组规', '绿灯', '长规']);
+  assert.deepEqual(heads('开启'), ['长规', '组规', '变量', '现在', '绿灯']);
+  assert.deepEqual(contents('开启').sort(), contents('关闭').sort());
+});
+
+test('固定内容靠前：只有常驻、没被过滤器和 EJS 处理过的条目算固定；设置默认关闭，卡可以推荐', async () => {
+  const selective = { type: 'selective', keys: ['药'], keys_secondary: { logic: 'and_any', keys: [] } };
+  const env = create_env({
+    entries: [
+      entry('[era_update]常驻', '甲'),
+      entry('[era_update]绿灯', '乙', { strategy: selective }),
+      entry('[era_update]过滤', '丙'),
+      entry('[era_update]放行', '丁', { enabled: false }),
+    ],
+  });
+  const { addEntryFilter } = env.load('extra/entry_filter');
+  addEntryFilter('t', e => (e.name.includes('过滤') ? '换掉' : e.name.includes('放行') ? true : undefined));
+  const entries = await env.load('extra/prompt').collectExtraEntries('买药');
+  assert.deepEqual(plain(entries.map(e => [e.content, e.fixed === true])), [
+    ['甲', true],
+    ['乙', false],
+    ['换掉', false],
+    ['丁', false],
+  ]);
+  const { ExtraConfigSchema, pickCardPreference } = env.load('extra/config');
+  assert.equal(ExtraConfigSchema.parse({}).固定内容靠前, '关闭');
+  assert.equal(pickCardPreference(ExtraConfigSchema.parse({ 固定内容靠前: '开启' })).固定内容靠前, '开启');
+});
+
+test('请求记录的用量：字数、用时、请求次数，重试的也算；不含密钥', async () => {
+  const env = await create_live({ 等待方式: '后台更新', 重试次数: 1 }, { globals: { initializeGlobal() {} } });
+  const { Era } = env.load('api/global');
+  env.send('assistant', T('Insert', { 金币: 10 }));
+  await env.sync();
+  const running = Era.extra.run();
+  await env.until(() => env.requests.length === 1);
+  env.requests[0].resolve('没有指令的废话');
+  await env.until(() => env.requests.length === 2);
+  env.requests[1].resolve('<VariableThink>无变化</VariableThink>');
+  await running;
+  const { last, history } = Era.extra.status();
+  assert.equal(last.usage.length, 1);
+  const [usage] = last.usage;
+  const sent = env.requests.flatMap(request => request.ordered_prompts).reduce((sum, p) => sum + p.content.length, 0);
+  assert.equal(usage.requests, 2);
+  assert.equal(usage.sent, sent);
+  assert.equal(usage.received, '没有指令的废话'.length + '<VariableThink>无变化</VariableThink>'.length);
+  assert.ok(usage.ms >= 0);
+  assert.deepEqual(plain(history[0].usage), plain(last.usage));
 });
 
 test('角色卡推荐：只推荐不使用或使用当前预设；存为本卡推荐只写可推荐的项，可以清除', async () => {

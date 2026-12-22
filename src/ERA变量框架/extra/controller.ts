@@ -13,6 +13,7 @@
  *       2026-11-29 酒馆助手 generate() 发起的生成也运行条目过滤器（generateRaw 不运行）
  *       2026-12-03 generate() 发起的主生成：条目过滤器的匹配文本包括本回合的玩家输入
  *       2026-12-10 重新解析、重新规划可以带一段本次补充要求
+ *       2026-12-21 请求记录带上每组的字数、用时和请求次数（usage）；两处请求合用 sendRequest
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -82,6 +83,8 @@ export interface ExtraLastRun {
   prompt?: { group: string; messages: { role: string; content: string }[] }[];
   /** 最后一次的原始回复；多个分组时每组前面有一行 `【分组 名字】`。 */
   rawReply?: string;
+  /** 每个分组的字数、用时与请求次数。 */
+  usage?: ({ group: string } & RequestUsage)[];
   finishedAt: number;
   status: ExtraResult['status'];
   problems: string[];
@@ -100,6 +103,8 @@ export interface ExtraHistoryEntry {
   /** 实际发送的提示词（含头部提示词与预设条目），每个分组保留最后一次请求；规划的分组名为“规划”。 */
   prompt?: { group: string; messages: { role: string; content: string }[] }[];
   rawReply?: string;
+  /** 每个分组的字数、用时与请求次数。 */
+  usage?: ({ group: string } & RequestUsage)[];
   finishedAt: number;
   problems: string[];
   warnings: string[];
@@ -117,11 +122,26 @@ export interface ExtraStatusSnapshot {
   pendingSync: string[];
 }
 
-interface GroupRecord {
-  /** 已发出的请求数。 */
-  attempt: number;
+/** 一组请求（含重试）的用量，字数按字符算。 */
+export interface RequestUsage {
+  /** 发出的请求数。 */
+  requests: number;
+  /** 发送的字数，重试的也算。 */
+  sent: number;
+  received: number;
+  /** 等待模型的总时间（毫秒）。 */
+  ms: number;
+}
+
+interface RequestRecord {
   prompts?: { role: string; content: string }[];
   reply?: string;
+  usage?: RequestUsage;
+}
+
+interface GroupRecord extends RequestRecord {
+  /** 已发出的请求数。 */
+  attempt: number;
 }
 
 interface Job {
@@ -174,18 +194,50 @@ async function generateOnce(
   group: string,
   apiIndex: number,
 ): Promise<string> {
-  const { config } = job;
-  const chain = getApiChain(config, group);
-  const api = chain[Math.min(apiIndex, chain.length - 1)];
   const generation_id = `era_extra_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const record = groupRecord(job, group);
   record.attempt++;
+  job.generationIds.add(generation_id);
+  try {
+    return await sendRequest(
+      'update',
+      group,
+      job.config,
+      prompts,
+      apiIndex,
+      generation_id,
+      job.signal,
+      record,
+      job.warnings,
+    );
+  } finally {
+    job.generationIds.delete(generation_id);
+  }
+}
+
+/** 按接口设置请求一次模型，把实际发送的提示词、回复和用量记进 `record`。分步更新与正文前规划共用。 */
+async function sendRequest(
+  stage: 'update' | 'plan',
+  group: string,
+  config: ExtraConfig,
+  prompts: { role: string; content: string }[],
+  apiIndex: number,
+  generation_id: string,
+  signal: { aborted: boolean },
+  record: RequestRecord,
+  allWarnings: Set<string>,
+): Promise<string> {
+  const chain = getApiChain(config, stage === 'plan' ? 'plan' : group);
+  const api = chain[Math.min(apiIndex, chain.length - 1)];
   const warnings: string[] = [];
-  const prepared = prepareRequest(prompts as any, config, api, 'update', group, warnings);
-  warnings.forEach(warning => job.warnings.add(warning));
+  const prepared = prepareRequest(prompts as any, config, api, stage, group, warnings);
+  warnings.forEach(warning => allWarnings.add(warning));
   record.prompts = prepared.prompts.map(({ role, content }) => ({ role, content }));
   record.reply = undefined;
-  job.generationIds.add(generation_id);
+  const usage = (record.usage ??= { requests: 0, sent: 0, received: 0, ms: 0 });
+  usage.requests++;
+  usage.sent += _.sumBy(record.prompts, prompt => String(prompt.content ?? '').length);
+  const startedAt = Date.now();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -206,9 +258,10 @@ async function generateOnce(
     // 超时后请求被中止，它自己随后也会失败：那次失败已经没有人等，先接住
     Promise.resolve(request).catch(() => {});
     const result: any = await Promise.race([request, timeout]);
-    if (job.signal.aborted) throw new Error('已取消');
+    if (signal.aborted) throw new Error('已取消');
     const text = typeof result === 'string' ? result : String(result?.content ?? result?.text ?? '');
     record.reply = text;
+    usage.received += text.length;
     if (!text.trim()) throw new Error('返回了空内容');
     return text;
   } catch (error: any) {
@@ -216,7 +269,7 @@ async function generateOnce(
     throw error;
   } finally {
     clearTimeout(timer);
-    job.generationIds.delete(generation_id);
+    usage.ms += Date.now() - startedAt;
   }
 }
 
@@ -275,6 +328,7 @@ function recordLastRun(job: Job, result: ExtraResult): void {
         : groups.length === 1
           ? groups[0][1].reply
           : groups.map(([group, record]) => `【分组 ${group || '默认'}】\n${record.reply ?? ''}`).join('\n\n'),
+    usage: groups.flatMap(([group, record]) => (record.usage ? [{ group, ...record.usage }] : [])),
     finishedAt: Date.now(),
     status: result.status,
     problems: [...result.problems],
@@ -400,9 +454,7 @@ let skipPlanFor: string | null = null;
 export const isPlanEnabled = (): boolean => resolveExtraConfig().正文前规划 === '开启' && !SillyTavern.groupId;
 
 /** 一次规划的请求记录：最后一次请求的提示词与回复、组织请求时的告警。 */
-interface PlanRecord {
-  prompts?: { role: string; content: string }[];
-  reply?: string;
+interface PlanRecord extends RequestRecord {
   warnings: Set<string>;
 }
 
@@ -413,44 +465,8 @@ async function requestPlan(
   signal: { aborted: boolean },
   record: PlanRecord = { warnings: new Set() },
 ): Promise<string> {
-  const chain = getApiChain(config, 'plan');
-  const api = chain[Math.min(apiIndex, chain.length - 1)];
   const generation_id = `era_plan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const warnings: string[] = [];
-  const prepared = prepareRequest(prompts as any, config, api, 'plan', '', warnings);
-  warnings.forEach(warning => record.warnings.add(warning));
-  record.prompts = prepared.prompts.map(({ role, content }) => ({ role, content }));
-  record.reply = undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const request = generateRaw({
-      generation_id,
-      should_silence: true,
-      ...(prepared.should_stream ? { should_stream: true } : {}),
-      ordered_prompts: prepared.prompts,
-      max_chat_history: 0,
-      custom_api: prepared.custom_api as any,
-    });
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        stopGenerationById(generation_id);
-        reject(Object.assign(new Error(`超过 ${config.超时秒数} 秒没有完成`), { retryable: true }));
-      }, config.超时秒数 * 1000);
-    });
-    // 超时后请求被中止，它自己随后也会失败：那次失败已经没有人等，先接住
-    Promise.resolve(request).catch(() => {});
-    const result: any = await Promise.race([request, timeout]);
-    if (signal.aborted) throw new Error('已取消');
-    const text = typeof result === 'string' ? result : String(result?.content ?? result?.text ?? '');
-    record.reply = text;
-    if (!text.trim()) throw new Error('返回了空内容');
-    return text;
-  } catch (error: any) {
-    record.reply ??= `（请求失败：${error?.message ?? error}）`;
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
+  return sendRequest('plan', '', config, prompts, apiIndex, generation_id, signal, record, record.warnings);
 }
 
 /**
@@ -512,6 +528,7 @@ function recordPlan(mk: string, result: PlanResult, record: PlanRecord): void {
     error: ok ? undefined : result.problems.join('\n') || (result.status === 'aborted' ? '已取消' : result.status),
     prompt: record.prompts ? [{ group: '规划', messages: _.cloneDeep(record.prompts) }] : undefined,
     rawReply: record.reply,
+    usage: record.usage ? [{ group: '规划', ...record.usage }] : undefined,
     finishedAt: Date.now(),
     problems: [...result.problems],
     warnings: [...result.warnings],

@@ -2,6 +2,7 @@
  * 修改声明（AFPL 第 2(c)(i) 条）：本文件由 Bailuci 新增。
  * 日期：2026-11-25
  * 目的：新增额外模型分步更新、等待式提交、试算与变量结构说明；工具与自定义公式函数的说明（2026-11-27）
+ *       2026-12-21 变量结构的说明里附上字段规则（describeStructure）
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -12,6 +13,7 @@
 
 import { z } from 'zod';
 import { getActiveSchema } from '../api/schema_registry';
+import { describeFieldRules } from '../core/field_rules';
 import { getActiveExprFns, getActiveTools } from '../api/tool_registry';
 import { Logger } from '../utils/log';
 
@@ -87,6 +89,18 @@ export function describeActiveSchema(): string {
     logger.debug('describeActiveSchema', '变量结构无法转换成说明', error);
     return '';
   }
+}
+
+/**
+ * 发给模型的变量说明：变量结构加上字段规则（`{{ERA-schema}}`、`Era.describeSchema()`、分步更新与规划自动附上的 `<变量结构>`）。
+ * 没有字段规则时就是变量结构本身。
+ */
+export function describeStructure(): string {
+  const rules = describeFieldRules();
+  return _.compact([
+    describeActiveSchema(),
+    rules.length > 0 && `字段规则（由程序执行，* 代表任意名字）：\n${rules.map(line => `- ${line}`).join('\n')}`,
+  ]).join('\n\n');
 }
 
 /** 把工具参数的 zod schema 转换成类型说明；只写了说明文字时原样返回。 */
