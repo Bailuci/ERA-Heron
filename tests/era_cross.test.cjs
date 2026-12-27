@@ -6,6 +6,7 @@
  *       Era.features 登记、条目过滤器的重入保护、atomic 预检与写入的压缩一致、“ERA 表达式规则”是内置更新条目、seedMk 的含义；
  *       <era_extra> 区段只认闭合、不在闭合思考块里的块（思考里提到这个标签时草稿仍遮蔽、{{ERA-issues}} 不变）
  *       2026-11-30 分步更新的“最新剧情”包括这一轮的玩家消息
+ *       2026-12-27 Era.features 登记 markStoryGeneration 对应的 rawStoryFilters
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 运行方式: node --test tests/era_cross.test.cjs
@@ -511,7 +512,8 @@ test('H：分步更新的提示词去掉 AI 消息里的状态栏占位符，规
 // ============================ I. Era.features ============================
 
 test('I：Era 上的每个函数成员都在 Era.features 中登记（或在豁免名单里）', () => {
-  const env = create_env();
+  // generateFilters、rawStoryFilters 要酒馆助手有 js_generation_requested（4.10.0 起）才报告
+  const env = create_env({ globals: { iframe_events: { GENERATION_REQUESTED: 'js_generation_requested' } } });
   const Era = env.Era();
   // 一个功能对应几个函数成员
   const ALIASES = {
@@ -522,6 +524,7 @@ test('I：Era 上的每个函数成员都在 Era.features 中登记（或在豁�
     hasHook: 'hooks',
     registerEntryFilter: 'entryFilter',
     hasEntryFilter: 'entryFilter',
+    markStoryGeneration: 'rawStoryFilters',
     registerTool: 'tools',
     hasTool: 'tools',
     registerExprFn: 'exprFns',

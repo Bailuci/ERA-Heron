@@ -9,7 +9,7 @@
  *       2026-11-30 带规划的这一轮玩家消息放进分步更新的“最新剧情”
  *       2026-12-03 generate() 发起的主生成：过滤器的匹配文本包括本回合的玩家输入
  *       2026-12-10 重新规划的本次补充要求
- *       2026-12-27 同一次加载里每个条目收到同一个 ctx
+ *       2026-12-27 同一次加载里每个条目收到同一个 ctx；Era.markStoryGeneration 标明的 generateRaw
  */
 // 运行方式: node --test tests/era_plan.test.cjs
 const assert = require('node:assert/strict');
@@ -653,6 +653,11 @@ test('generate() 发起的主生成：过滤器的匹配文本包括还没入楼
     assert.equal(result.sent, false);
   }
 
+  // 标明为剧情回合的 generateRaw()：与 generate() 一样接上 user_input
+  controller.markStoryGeneration('s1');
+  requested('s1', 'generateRaw');
+  assert.equal((await load('顺便见见望月澄')).text, `${native.text}\n顺便见见望月澄`);
+
   // 酒馆自己的主生成进行中，临时提示词里恰好有别人的内容：这次加载归酒馆，不接
   requested('g2', 'generateRaw');
   controller.noteGenerationStarted('normal', false);
@@ -690,13 +695,87 @@ test('generate() 发起的主生成：等待变量同步期间临时提示词被
   assert.ok(seen.endsWith('\n去找望月澄'), seen);
 });
 
-test('Era.features：酒馆助手有 js_generation_requested（4.10.0 起）时才报告 generateFilters', async () => {
-  const without = await setup();
-  assert.equal(without.load('api/global').Era.features.includes('generateFilters'), false);
-  const withEvent = await setup({
-    globals: { iframe_events: { GENERATION_REQUESTED: 'js_generation_requested' } },
-  });
-  assert.equal(withEvent.load('api/global').Era.features.includes('generateFilters'), true);
+const WITH_REQUESTED = { iframe_events: { GENERATION_REQUESTED: 'js_generation_requested' } };
+
+test('Era.features：酒馆助手有 js_generation_requested（4.10.0 起）时才报告 generateFilters、rawStoryFilters', async () => {
+  const without = (await setup()).load('api/global').Era;
+  const withEvent = (await setup({ globals: WITH_REQUESTED })).load('api/global').Era;
+  for (const feature of ['generateFilters', 'rawStoryFilters']) {
+    assert.equal(without.features.includes(feature), false, feature);
+    assert.equal(withEvent.features.includes(feature), true, feature);
+  }
+  // 认不出请求的酒馆助手上标明不成，卡据此用自己的做法
+  assert.equal(without.markStoryGeneration('s1'), false);
+  assert.equal(withEvent.markStoryGeneration('s1'), true);
+  for (const bad of ['', undefined, null, 1]) assert.equal(withEvent.markStoryGeneration(bad), false, String(bad));
+});
+
+test('Era.markStoryGeneration：标明的 generateRaw() 像 generate() 一样运行条目过滤器，只管接下来的一次', async () => {
+  const { env, load, ev, seen } = await script_env({ globals: WITH_REQUESTED });
+  const { Era } = env.load('api/global');
+  Era.markStoryGeneration('s1');
+  assert.deepEqual(await load(), UNTOUCHED, '还没有请求时的加载（预加载等）');
+  ev.requested('s1', 'generateRaw');
+  assert.deepEqual(await load(), FILTERED);
+  assert.deepEqual(await load(), UNTOUCHED, '配对用掉之后的加载不算');
+  assert.ok(seen.length > 0 && seen.every(p => p === 'main'));
+  // 用过一次就没了：同一个 ID 的下一次请求（例如卡用固定 ID 发旁路请求）不运行，重试要再标明
+  ev.started('s1');
+  ev.requested('s1', 'generateRaw');
+  assert.deepEqual(await load(), UNTOUCHED, '没有再标明');
+  Era.markStoryGeneration('s1');
+  // 上一次同 ID 生成的结束事件到得比标明还晚：不清掉新的标记
+  ev.ended('s1');
+  ev.requested('s1', 'generateRaw');
+  assert.deepEqual(await load(), FILTERED, '重试前再标明');
+  // 只认这个 ID：同时发起的旁路请求（含 ERA 自己的分步更新）不受影响，按先后配对
+  Era.markStoryGeneration('s2');
+  ev.requested('era_extra_1', 'generateRaw');
+  ev.requested('s2', 'generateRaw');
+  ev.requested('phone', 'generateRaw');
+  assert.deepEqual(await load(), UNTOUCHED, '分步更新');
+  assert.deepEqual(await load(), FILTERED, 's2');
+  assert.deepEqual(await load(), UNTOUCHED, '手机消息');
+  // 标明之后改用 generate()：只过滤一次，标记也用掉了
+  Era.markStoryGeneration('s3');
+  ev.requested('s3', 'generate');
+  assert.deepEqual(await load(), FILTERED);
+  ev.requested('s3', 'generateRaw');
+  assert.deepEqual(await load(), UNTOUCHED);
+});
+
+test('Era.markStoryGeneration：停止、超时后标记作废，不带到下一次生成', async () => {
+  const { env, controller, load, ev } = await script_env({ globals: WITH_REQUESTED });
+  const { Era } = env.load('api/global');
+  // 标明后、请求前停止
+  Era.markStoryGeneration('s1');
+  ev.stopped('s1');
+  ev.requested('s1', 'generateRaw');
+  assert.deepEqual(await load(), UNTOUCHED, '停止之后');
+  // 请求后、加载前停止：照样加载一次世界书，用掉自己的位置，但不运行
+  Era.markStoryGeneration('s2');
+  ev.requested('s2', 'generateRaw');
+  ev.stopped('s2');
+  ev.requested('g1', 'generate');
+  assert.deepEqual(await load(), UNTOUCHED, '被停止的 s2');
+  assert.deepEqual(await load(), FILTERED, '后面的请求不错位');
+  // 停止别的生成（例如 ERA 自己的请求超时）、酒馆自己的停止都不影响
+  Era.markStoryGeneration('s3');
+  ev.stopped('era_extra_1');
+  ev.stopped(undefined);
+  ev.requested('s3', 'generateRaw');
+  assert.deepEqual(await load(), FILTERED);
+  // 标明之后一直没有发起
+  const ctxDate = require('node:vm').runInContext('Date', env.host.context);
+  const realNow = ctxDate.now;
+  Era.markStoryGeneration('s4');
+  ctxDate.now = () => realNow.call(ctxDate) + controller.SCRIPT_GENERATION_PAIR_MS + 1;
+  try {
+    ev.requested('s4', 'generateRaw');
+    assert.deepEqual(await load(), UNTOUCHED, '超时');
+  } finally {
+    ctxDate.now = realNow;
+  }
 });
 
 test('回归：主生成强制纳入时关闭概率；带粘性或冷却的条目不改写，只能排除', async () => {

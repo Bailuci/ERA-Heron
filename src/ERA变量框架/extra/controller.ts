@@ -14,6 +14,7 @@
  *       2026-12-03 generate() 发起的主生成：条目过滤器的匹配文本包括本回合的玩家输入
  *       2026-12-10 重新解析、重新规划可以带一段本次补充要求
  *       2026-12-21 请求记录带上每组的字数、用时和请求次数（usage）；两处请求合用 sendRequest
+ *       2026-12-27 卡用 Era.markStoryGeneration 标明的 generateRaw 也运行条目过滤器
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -759,8 +760,8 @@ const hasPending = (): boolean => {
  * `GENERATION_ENDED` / `GENERATION_STOPPED` 清除。
  * 世界书加载（`WORLDINFO_ENTRIES_LOADED`）也会由 dry run（统计 token）、quiet 生成、切换聊天时的预加载、
  * 酒馆助手的 generate / generateRaw（含 ERA 自己的分步更新和规划请求）触发，这些都不是这个标记管的：
- * 酒馆助手的生成不发出酒馆的 `GENERATION_STARTED`，不会置上标记。其中 `generate()` 的那次加载另由
- * `scriptGenerations` 认作主生成（2.0.8 起）。
+ * 酒馆助手的生成不发出酒馆的 `GENERATION_STARTED`，不会置上标记。其中 `generate()` 和被标明的 `generateRaw()`
+ * 的那次加载另由 `scriptGenerations` 认作主生成。
  *
  * 酒馆的 `Generate` 发出 `GENERATION_STARTED` 后可能提前返回（输入框是斜杠命令、没有连接后端等），
  * 这时既不发 `GENERATION_ENDED` 也不发 `GENERATION_STOPPED`，标记会留下来。因此：输入框是斜杠命令时不置标记；
@@ -832,7 +833,8 @@ export const isMainGenerating = (): boolean => mainGeneration !== null && isTave
  * 酒馆助手的 `generate()` / `generateRaw()` 都先发 `js_generation_requested`（带生成 ID 和是哪一种），
  * 接着组装提示词时正好加载一次世界书，之后才发 `js_generation_started`。按请求的先后与世界书加载配对：
  * `generate()`（带预设的剧情生成）的那次加载运行条目过滤器；`generateRaw()`（不进正文的旁路请求，
- * 也包括 ERA 自己的分步更新和规划请求）的不运行。
+ * 也包括 ERA 自己的分步更新和规划请求）的不运行，除非卡事先用 `Era.markStoryGeneration` 标明它是剧情回合
+ * （2.1.1 起，见 `markStoryGeneration`）。
  *
  * 世界书加载的事件不带来源，配对时要排除别人的加载：
  * - 酒馆助手在加载世界书前把玩家输入设成临时提示词 `TEMP_USER_MESSAGE`，加载完马上清掉。加载时它有内容，
@@ -847,11 +849,20 @@ export const isMainGenerating = (): boolean => mainGeneration !== null && isTave
  */
 interface ScriptGeneration {
   id: string;
-  /** 是 `generate()` 发起的，并且没有被停止。 */
+  /** 是 `generate()` 或被标明的 `generateRaw()` 发起的，并且没有被停止。 */
   story: boolean;
   at: number;
 }
 let scriptGenerations: ScriptGeneration[] = [];
+
+/**
+ * 卡标明为剧情回合、还没发起的生成：生成 ID → 标明的时间。只管接下来的一次请求，`js_generation_requested` 时取走，
+ * 之后由 `scriptGenerations` 里的那条记录接管。没用上的标记在停止这个 ID、超过配对时限、切换聊天时作废。
+ *
+ * 收到 `js_generation_started` / `js_generation_ended` 时不清：标记还在说明新的请求没有发起，
+ * 这些事件属于上一次用同一个 ID 的生成（流式失败后用原来的 ID 重试时，结束事件可能到得比标明还晚）。
+ */
+const storyMarks = new Map<string, number>();
 
 /** 酒馆自己发出 `GENERATION_STARTED`、还没加载世界书的生成。 */
 let tavernLoads: { at: number; dryRun: boolean }[] = [];
@@ -866,14 +877,22 @@ const prunePending = (): void => {
   const now = Date.now();
   scriptGenerations = scriptGenerations.filter(item => now - item.at <= SCRIPT_GENERATION_PAIR_MS);
   tavernLoads = tavernLoads.filter(item => now - item.at <= SCRIPT_GENERATION_PAIR_MS);
+  for (const [id, at] of storyMarks) if (now - at > SCRIPT_GENERATION_PAIR_MS) storyMarks.delete(id);
 };
+
+/** 标明接下来用这个生成 ID 发起的 `generateRaw()` 是剧情回合，见 `Era.markStoryGeneration`。 */
+export function markStoryGeneration(generationId: string): void {
+  prunePending();
+  storyMarks.set(generationId, Date.now());
+}
 
 /** 酒馆助手的 `js_generation_requested`：`kind` 是 `'generate'` 或 `'generateRaw'`。 */
 export function noteScriptGenerationRequested(generationId: unknown, kind: unknown): void {
   if (typeof generationId !== 'string' || !generationId) return;
   prunePending();
+  const marked = storyMarks.delete(generationId);
   scriptGenerations = scriptGenerations.filter(item => item.id !== generationId);
-  scriptGenerations.push({ id: generationId, story: kind === 'generate', at: Date.now() });
+  scriptGenerations.push({ id: generationId, story: kind === 'generate' || marked, at: Date.now() });
 }
 
 /** 酒馆助手的 `js_generation_started`：世界书已经加载过了。 */
@@ -893,6 +912,7 @@ export function noteScriptGenerationEnded(generationId: unknown): void {
  */
 export function noteScriptGenerationStopped(generationId: unknown): void {
   if (typeof generationId !== 'string') return;
+  storyMarks.delete(generationId);
   for (const item of scriptGenerations) if (item.id === generationId) item.story = false;
 }
 
@@ -955,6 +975,7 @@ export function trackScriptGenerations(on: (event: string, listener: (...args: a
 function resetScriptGenerations(): void {
   scriptGenerations = [];
   tavernLoads = [];
+  storyMarks.clear();
 }
 
 /**
@@ -982,7 +1003,8 @@ export function removePlanInjection(generationId?: unknown): void {
  * 每一次世界书加载：移除只发给其他模型的条目——开启额外模型时移除 `[era_update]` 条目，`[era_plan]` 条目总是移除
  * （1.8 起，它们只发给规划模型）。这些模型的提示词由 ERA 自行组织。
  * 条目过滤器只在主生成期间运行（也只有这时等待同步），其余加载不运行、不等待。
- * 主生成指酒馆的剧情生成，以及酒馆助手 `generate()` 发起的生成（2.0.8 起，见 `noteScriptGenerationRequested`）。
+ * 主生成指酒馆的剧情生成，以及酒馆助手 `generate()`、被标明的 `generateRaw()` 发起的生成
+ * （见 `noteScriptGenerationRequested`、`markStoryGeneration`）。
  */
 export async function filterLores(lores: Record<string, any[]>): Promise<void> {
   removeOtherModelEntries(lores);
@@ -1002,7 +1024,7 @@ export async function filterLores(lores: Record<string, any[]>): Promise<void> {
   });
   // 酒馆自己的生成（剧情、quiet、dry run）的加载只看它是不是主生成，不拿走酒馆助手的请求
   if (!isMainGenerating() && (owner === 'tavern' || !owner?.story)) return;
-  // 酒馆助手 generate() 的玩家输入这时还不是楼层（同层前端等回复出来才建楼），匹配关键字时要算上它；
+  // 酒馆助手的 user_input 这时还不是楼层（同层前端等回复出来才建楼），匹配关键字时要算上它；
   // 酒馆原生生成时玩家消息已经在楼层里，不接
   const script = owner !== null && owner !== 'tavern' && owner.story;
   await applyMainEntryFilters(lores, script ? input : '');

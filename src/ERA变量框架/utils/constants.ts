@@ -17,6 +17,7 @@
  *       2026-12-07 版本号 2.0.13
  *       2026-12-10 ERA_FEATURES 登记 extraInstruction；版本号 2.0.14
  *       2026-12-21 ERA_FEATURES 登记 fieldRules、hookChanges、getVarsRange；版本号 2.1.0
+ *       2026-12-27 ERA_FEATURES 登记 rawStoryFilters
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -118,6 +119,8 @@ export const ERA_FEATURES: readonly string[] = [
   'hookChanges',
   /** `Era.getVarsRange`：一次取一段楼层的变量（2.1.0 起）。 */
   'getVarsRange',
+  /** `Era.markStoryGeneration`：标明为剧情回合的 `generateRaw()` 也运行条目过滤器（2.1.1 起）。酒馆助手低于 4.10.0 时不报告。 */
+  'rawStoryFilters',
 ];
 
 /** ERA-Heron 仓库。 */

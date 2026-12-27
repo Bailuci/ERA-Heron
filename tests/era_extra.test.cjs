@@ -6,7 +6,7 @@
  *       2026-11-27 主生成标记卡住、规划摘要的配对注入、切换聊天后丢弃旧聊天的结果、跟随角色卡时保留卡里的变量更新方式
  *       2026-12-10 重新解析的本次补充要求
  *       2026-12-21 固定内容靠前；请求记录的用量
- *       2026-12-27 同一次收集里每个条目收到同一个 ctx
+ *       2026-12-27 同一次收集里每个条目收到同一个 ctx；标明为剧情回合的 generateRaw（真实事件接线、切换聊天）
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 等待式写入、试算、变量结构说明与额外模型解析。
@@ -2065,6 +2065,45 @@ test('status().history：保留最近 10 次，最新的在前，含提示词与
   await env.emit('CHAT_CHANGED');
   assert.deepEqual(plain(getExtraStatus().history), []);
   assert.equal(getExtraStatus().last, null);
+});
+
+test('Era.markStoryGeneration：真实的事件接线；滑动后先等变量同步完；切换聊天后标记作废', async () => {
+  const env = await create_live(
+    { 变量更新方式: '随AI输出' },
+    { globals: { iframe_events: { GENERATION_REQUESTED: 'js_generation_requested' }, initializeGlobal: () => {} } },
+  );
+  const { Era } = env.load('api/global');
+  env
+    .load('extra/entry_filter')
+    .addEntryFilter('测试.金币', (item, ctx) => (item.name === '金币' ? `金币 ${ctx.stat.金币}` : undefined));
+  /** 酒馆为这次生成加载世界书：返回交给模型的条目内容 */
+  const loadLores = async () => {
+    const lores = { characterLore: [{ uid: 1, comment: '金币', content: '空壳', disable: true, world: '主书' }] };
+    await env.emit('WORLDINFO_ENTRIES_LOADED', lores);
+    return lores.characterLore.map(item => (item.disable ? '没有发' : item.content)).join();
+  };
+  env.send('assistant', T('Insert', { 金币: 10 }));
+  await env.sync();
+  // 建了新楼、同步还在排队时就发起：等它算完再运行过滤器
+  env.send('assistant', T('Edit', { 金币: '-=3' }));
+  void env.emit('MESSAGE_RECEIVED', 1, 'normal');
+  assert.equal(Era.markStoryGeneration('card-story-1'), true);
+  await env.emit('js_generation_requested', 'card-story-1', 'generateRaw', {});
+  assert.equal(await loadLores(), '金币 7');
+  await env.emit('js_generation_started', 'card-story-1');
+  await env.emit('js_generation_requested', 'card-story-1', 'generateRaw', {});
+  assert.equal(await loadLores(), '没有发', '只管一次');
+  // 停止按钮：酒馆助手带着生成 ID 发 GENERATION_STOPPED
+  Era.markStoryGeneration('card-story-2');
+  await env.emit('js_generation_requested', 'card-story-2', 'generateRaw', {});
+  await env.emit('GENERATION_STOPPED', 'card-story-2');
+  assert.equal(await loadLores(), '没有发', '停止之后');
+  // 换聊天
+  Era.markStoryGeneration('card-story-3');
+  env.switch_chat('other');
+  await env.emit('CHAT_CHANGED');
+  await env.emit('js_generation_requested', 'card-story-3', 'generateRaw', {});
+  assert.equal(await loadLores(), '没有发', '换聊天之后');
 });
 
 /** 带注入记录与 [era_plan] 条目的 create_live。 */

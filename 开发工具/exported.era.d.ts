@@ -19,6 +19,7 @@
  *       2026-12-03 条目过滤器 ctx.text 的说明：generate() 发起时包括本回合的玩家输入
  *       2026-12-10 Era.extra.run、Era.extra.replan 的 options.instruction（本次补充要求）
  *       2026-12-21 afterApply 钩子的 changes、changedBy、toolResults；Era.getVarsRange
+ *       2026-12-27 新增 Era.markStoryGeneration
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 declare namespace Era {
@@ -540,7 +541,7 @@ declare const Era: {
   hasHook: (id: string, phase?: 'before' | 'after') => boolean;
   /**
    * 注册条目过滤器: 按变量决定世界书条目发不发、发什么内容, 不改世界书文件. 分步更新按**目标楼**的状态,
-   * 正文前规划与主生成 (玩家触发的剧情生成, 以及酒馆助手 `generate()` 发起的生成 (2.0.8 起; `generateRaw()` 不算), 加载世界书时) 按最新的状态; 用 `ctx.purpose` 区分.
+   * 正文前规划与主生成 (玩家触发的剧情生成, 以及酒馆助手 `generate()` 发起的生成 (2.0.8 起; `generateRaw()` 只有用 `markStoryGeneration` 标明的才算), 加载世界书时) 按最新的状态; 用 `ctx.purpose` 区分.
    * 主生成里纳入的条目仍受酒馆的延迟、分组和预算限制, 带粘性或冷却的条目只能排除.
    * 在文件里的开关之前运行. 必须是同步的纯函数. 同名替换, 按名字顺序调用; 返回注销函数
    * @example
@@ -552,6 +553,16 @@ declare const Era: {
   registerEntryFilter: (name: string, filter: Era.EntryFilter) => () => void;
   /** 当前角色卡是否注册了该名字的条目过滤器 */
   hasEntryFilter: (name: string) => boolean;
+  /**
+   * 标明接下来用这个生成 ID 发起的 `generateRaw()` 是剧情回合: 它像 `generate()` 一样运行条目过滤器 (2.1.1 起).
+   * 紧挨着 `generateRaw()` 之前调用; 只管接下来的一次, 重试要再调用; 停止、换聊天或 15 秒没有发起时作废.
+   * 返回是否标明成功; 旧版 ERA 没有这个函数, 用 `Era.features.includes('rawStoryFilters')` 判断
+   * @example
+   * const generation_id = `我的卡-剧情-${Date.now()}`;
+   * Era.markStoryGeneration(generation_id);
+   * const reply = await generateRaw({ generation_id, ordered_prompts });
+   */
+  markStoryGeneration: (generation_id: string) => boolean;
   /**
    * 注册工具: AI 写 `<EraFCall name="工具名">{"参数": 1}</EraFCall>`, ERA 按位置调用 `handler`,
    * 它读到执行到这里时的变量, 返回普通的变量操作. 重算时重新执行. 返回注销函数

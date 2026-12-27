@@ -15,6 +15,7 @@
  *       2026-11-29 registerEntryFilter 的说明：generate() 发起的生成也算主生成；酒馆助手有 js_generation_requested 时才报告 generateFilters
  *       2026-12-10 Era.extra.run、Era.extra.replan 可以传本次补充要求 instruction
  *       2026-12-21 新增 Era.getVarsRange
+ *       2026-12-27 新增 Era.markStoryGeneration
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -59,6 +60,7 @@ import {
   ExtraStatusSnapshot,
   getExtraStatus,
   getExtraSwitches,
+  markStoryGeneration,
   planInjectionOf,
   planText,
   PlanRunResult,
@@ -166,8 +168,8 @@ function copyOptions(options: unknown): Omit<CommitDetail, 'operations'> {
 }
 
 /**
- * 酒馆助手是否会发出 `js_generation_requested`（4.10.0 起）。没有这个事件时 `generate()` 发起的生成认不出来，
- * 不能报告 `generateFilters`，否则照着它判断的前端会停止自己注入条目，结果条目谁都不发。
+ * 酒馆助手是否会发出 `js_generation_requested`（4.10.0 起）。没有这个事件时酒馆助手发起的生成认不出来，
+ * 不能报告 `generateFilters` 和 `rawStoryFilters`，否则照着它们判断的前端会停止自己注入条目，结果条目谁都不发。
  */
 function hasGenerationRequestedEvent(): boolean {
   try {
@@ -178,7 +180,9 @@ function hasGenerationRequestedEvent(): boolean {
 }
 
 const FEATURES: readonly string[] = Object.freeze(
-  ERA_FEATURES.filter(feature => feature !== 'generateFilters' || hasGenerationRequestedEvent()),
+  ERA_FEATURES.filter(
+    feature => !['generateFilters', 'rawStoryFilters'].includes(feature) || hasGenerationRequestedEvent(),
+  ),
 );
 
 /** 按楼层号、MK 或 `{ mk, message_id }` 找到当前聊天里的一楼；找不到时返回 `undefined`。 */
@@ -329,7 +333,7 @@ export const Era = {
 
   /**
    * 注册条目过滤器：按变量决定世界书条目发不发、发什么内容，不改世界书文件。分步更新（`ctx.purpose` 为 `extra`）按**目标楼**的状态，
-   * 正文前规划（`plan`）与主生成（`main`，1.8 起，玩家触发的剧情生成加载世界书时；2.0.8 起也包括酒馆助手 `generate()` 发起的生成，`generateRaw()` 不算）按最新的状态。
+   * 正文前规划（`plan`）与主生成（`main`，1.8 起，玩家触发的剧情生成加载世界书时；2.0.8 起也包括酒馆助手 `generate()` 发起的生成；`generateRaw()` 只有用 `markStoryGeneration` 标明的才算）按最新的状态。
    * 在文件里的开关之前运行，返回 `true` 可以纳入文件里关闭的条目。
    * 返回 `false` 排除，`true` 纳入，字符串表示纳入并替换内容，其他值表示不表态（按文件的开关和关键字）。
    * 过滤器必须是同步的、只依赖参数的纯函数；出错或返回 Promise 时忽略它的结果并记入 `warnings`。
@@ -351,6 +355,25 @@ export const Era = {
   /** 当前角色卡是否注册了该名字的条目过滤器。 */
   hasEntryFilter(name: string): boolean {
     return hasEntryFilter(name);
+  },
+
+  /**
+   * 标明接下来用这个生成 ID 发起的 `generateRaw()` 是剧情回合（2.1.1 起）：它加载世界书时像 `generate()` 一样
+   * 运行条目过滤器（`ctx.purpose` 为 `main`）。没有标明的 `generateRaw()` 照旧不运行。
+   *
+   * 紧挨着 `generateRaw()` 之前调用。只对接下来的一次有效，重试时要再调用一次；停止这个 ID、换聊天，
+   * 或 15 秒内没有发起时作废。
+   * @param generation_id 与传给 `generateRaw()` 的 `generation_id` 相同。
+   * @returns 是否标明成功。ID 不是非空字符串，或酒馆助手低于 4.10.0（没有功能标识 `rawStoryFilters`）时为 `false`。
+   */
+  markStoryGeneration(generation_id: string): boolean {
+    if (!FEATURES.includes('rawStoryFilters')) return false;
+    if (typeof generation_id !== 'string' || generation_id === '') {
+      logger.warn('markStoryGeneration', '生成 ID 必须是非空字符串，没有标明', generation_id);
+      return false;
+    }
+    markStoryGeneration(generation_id);
+    return true;
   },
 
   /**
