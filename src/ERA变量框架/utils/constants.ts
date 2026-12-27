@@ -17,7 +17,7 @@
  *       2026-12-07 版本号 2.0.13
  *       2026-12-10 ERA_FEATURES 登记 extraInstruction；版本号 2.0.14
  *       2026-12-21 ERA_FEATURES 登记 fieldRules、hookChanges、getVarsRange；版本号 2.1.0
- *       2026-12-27 ERA_FEATURES 登记 rawStoryFilters
+ *       2026-12-27 ERA_FEATURES 登记 rawStoryFilters；版本号 2.1.1
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 /**
@@ -55,7 +55,7 @@
 import { z } from 'zod';
 
 /** ERA-Heron（基于 ERA 变量框架二次开发）的版本号。 */
-export const ERA_VERSION = '2.1.0';
+export const ERA_VERSION = '2.1.1';
 
 /**
  * 当前版本提供的功能，供角色卡用 `Era.features.includes(...)` 判断，参见 `Era.features`。
