@@ -6,6 +6,7 @@
  *       2026-11-27 主生成标记卡住、规划摘要的配对注入、切换聊天后丢弃旧聊天的结果、跟随角色卡时保留卡里的变量更新方式
  *       2026-12-10 重新解析的本次补充要求
  *       2026-12-21 固定内容靠前；请求记录的用量
+ *       2026-12-27 同一次收集里每个条目收到同一个 ctx
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 等待式写入、试算、变量结构说明与额外模型解析。
@@ -1291,7 +1292,9 @@ test('条目过滤器：按目标楼的状态选择条目，可以纳入文件�
   const env = await history({ entries: ruleEntries() });
   const { addEntryFilter } = env.load('extra/entry_filter');
   const seen = [];
+  const contexts = new Set();
   addEntryFilter('规则二选一', (entry, ctx) => {
+    contexts.add(ctx);
     seen.push({
       name: entry.name,
       world: entry.world,
@@ -1316,6 +1319,7 @@ test('条目过滤器：按目标楼的状态选择条目，可以纳入文件�
   assert.equal(ctx.purpose, 'extra');
   assert.ok(ctx.text.includes('买面包') && ctx.text.includes('你花了 3 金币') && !ctx.text.includes('你归一了'));
   assert.ok(!seen.some(item => item.name === '普通设定'), '只对发给更新模型的条目调用');
+  assert.equal(contexts.size, 1, '同一次收集里每个条目收到同一个 ctx，过滤器可以按它缓存');
 
   // 解析最新楼：已经归一
   const latest = await run(env, NO_CHANGE());

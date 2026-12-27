@@ -3,6 +3,7 @@
  * 日期：2026-11-26 至 2026-11-27
  * 目的：母版同步脚本（pnpm sync-template）：把文档、前端工具、类型声明、规则条目与制卡流程复制到 tavern_era_template，并按映射表改写路径
  *       2026-11-27 制卡流程已补上第 5 条正则，删除对应的临时规则；同步可选条目“ERA 表达式规则”的原文
+ *       2026-12-27 制卡流程的 references 分册一起同步
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 用法:
@@ -24,6 +25,9 @@ const EXPR_RULE_SOURCE = 'src/ERA变量框架/initer/manual/worldbook_entries/er
 const EXPR_RULE_TARGET = '初始模板/ERA角色卡/新建为src文件夹中的文件夹/世界书/ERA/表达式规则.txt';
 const SKILL_SOURCE = 'doc/给AI的制卡流程/SKILL.md';
 const SKILL_TARGET = '.agents/skills/era-character-card/SKILL.md';
+/** 制卡流程的分册，与 SKILL.md 一起同步 */
+const REFERENCES_SOURCE = 'doc/给AI的制卡流程/references';
+const REFERENCES_TARGET = '.agents/skills/era-character-card/references';
 const REPO_URL = 'https://github.com/Bailuci/ERA-Heron';
 
 /** 同步的文件：[本仓库路径, 母版路径]。文档只同步编号的使用文档和示例，不同步路线图、测试清单等开发文档。 */
@@ -43,6 +47,10 @@ function listFiles(root = ROOT) {
     [EXPR_RULE_SOURCE, EXPR_RULE_TARGET],
     [SKILL_SOURCE, SKILL_TARGET],
   );
+  const references = path.join(root, REFERENCES_SOURCE);
+  for (const name of fs.existsSync(references) ? fs.readdirSync(references).sort() : []) {
+    files.push([`${REFERENCES_SOURCE}/${name}`, `${REFERENCES_TARGET}/${name}`]);
+  }
   return files;
 }
 
@@ -129,6 +137,7 @@ const RULES = [
   { from: '](../开发工具/era_front.ts)', to: '](../../util/era_front.ts)' },
   { from: '](../开发工具/exported.era.d.ts)', to: '](../../exported.era.d.ts)' },
   { from: '](./给AI的制卡流程/SKILL.md)', to: `](../../${SKILL_TARGET})` },
+  { from: '](./给AI的制卡流程/references/', to: `](../../${REFERENCES_TARGET}/`, final: true },
   { from: '[README 的安装](../README.md#安装)', to: `[ERA-Heron 的安装说明](${REPO_URL}#安装)` },
   { from: '](../README.md', to: `](${REPO_URL}/blob/main/README.md` },
   // 带 doc/ 前缀的写法要先改，并且不再被后面的 doc/ 规则改写
@@ -153,6 +162,10 @@ const FORBIDDEN = [
   // 规则顺序出错时会出现的重复前缀
   /docs\/era\/(?:docs\/|\.agents\/|util\/|exported\.era|初始模板\/)/g,
 ];
+
+/** 制卡流程和分册里的 `tests/` 指的是角色卡项目自己的测试目录，不是本仓库的。 */
+const isCardTests = (source, item) =>
+  item.text === 'tests/' && (source === SKILL_SOURCE || source.startsWith(`${REFERENCES_SOURCE}/`));
 
 /** 把网址和指向网址的链接文字换成等长的空格，保持列号不变。 */
 const maskUrls = line =>
@@ -207,7 +220,8 @@ function buildOutputs(root = ROOT) {
   const context = { version: version(root) };
   return listFiles(root).map(([source, target]) => {
     const { text, missing } = transform(source, fs.readFileSync(path.join(root, source), 'utf8'), context);
-    return { source, target, text, missing, forbidden: findForbidden(text) };
+    const forbidden = findForbidden(text).filter(item => !isCardTests(source, item));
+    return { source, target, text, missing, forbidden };
   });
 }
 

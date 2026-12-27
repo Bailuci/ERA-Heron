@@ -9,6 +9,7 @@
  *       2026-11-30 带规划的这一轮玩家消息放进分步更新的“最新剧情”
  *       2026-12-03 generate() 发起的主生成：过滤器的匹配文本包括本回合的玩家输入
  *       2026-12-10 重新规划的本次补充要求
+ *       2026-12-27 同一次加载里每个条目收到同一个 ctx
  */
 // 运行方式: node --test tests/era_plan.test.cjs
 const assert = require('node:assert/strict');
@@ -338,7 +339,9 @@ test('主生成的条目过滤器：按最新变量在内存里排除、强制�
   const env = await setup();
   const { addEntryFilter } = env.load('extra/entry_filter');
   const seen = [];
+  const contexts = new Set();
   addEntryFilter('测试.按生命', (entry, ctx) => {
+    contexts.add(ctx);
     seen.push(ctx.purpose);
     if (entry.name === '低血量') return ctx.stat.敌人.生命 < 5;
     if (entry.name === '战斗') return `敌人剩余 ${ctx.stat.敌人.生命} 点生命`;
@@ -361,6 +364,7 @@ test('主生成的条目过滤器：按最新变量在内存里排除、强制�
     { uid: 3, comment: '其他', content: '照常', disable: false, constant: false },
   ]);
   assert.ok(seen.every(p => p === 'main'));
+  assert.equal(contexts.size, 1, '同一次加载里每个条目收到同一个 ctx，过滤器可以按它缓存');
 });
 
 const lore_of = items => ({ globalLore: [], characterLore: items, chatLore: [], personaLore: [] });

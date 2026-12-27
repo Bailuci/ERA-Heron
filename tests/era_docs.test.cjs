@@ -2,11 +2,13 @@
  * 修改声明（AFPL 第 2(c)(i) 条）：本文件由 Bailuci 新增。
  * 日期：2026-11-26
  * 目的：为文档示例、规则提示词、隐藏正则与默认状态栏加最小测试保护：示例指令能被真实解析器执行并得到文档写的结果，隐藏正则与解析器支持的标签一致
+ *       2026-12-27 制卡流程分册里的代码落成一张小卡，直接跑它自带的测试
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 文档、提示词与正则的测试。文档或核心逻辑改动后示例悄悄失效时，这里会失败。
 // 运行方式: node --test tests/era_docs.test.cjs
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -289,5 +291,84 @@ test('默认状态栏用推荐写法读取 doc/01 示例中存在的变量，并
   for (const p of paths) {
     const value = p.split('.').reduce((node, key) => node?.[key], stat);
     assert.notEqual(value, undefined, `默认状态栏读取的路径 ${p} 在 doc/01 的示例变量中不存在`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 制卡流程的分册
+
+test('制卡流程分册里的代码能直接用：落成一张小卡，跑它自带的测试', () => {
+  const text = read('doc/给AI的制卡流程/references/规则、条目与测试.md');
+  // 代码块第一行注释是文件路径
+  const files = new Map(
+    [...text.matchAll(/^```(?:ts|js)\n\/\/ (\S+)\n([\s\S]*?)^```$/gm)].map(([, name, code]) => [name, code]),
+  );
+  for (const name of [
+    'src/我的卡/脚本/扩展/index.ts',
+    'src/我的卡/共享/钩子.ts',
+    'src/我的卡/共享/来源.ts',
+    'src/我的卡/共享/条目.ts',
+    'tests/helpers.cjs',
+    'tests/index.js',
+    'tests/规则.test.cjs',
+  ]) {
+    assert.ok(files.has(name), `分册里没有 ${name}`);
+  }
+  // 载体条目的名字：配置和代码一字不差，都关着
+  const carriers = [...files.get('src/我的卡/共享/条目.ts').matchAll(/: '(我的卡-[^']+)'/g)].map(match => match[1]);
+  assert.deepEqual(carriers.sort(), [...text.matchAll(/^ +- 名称: (我的卡-.+)$/gm)].map(match => match[1]).sort());
+
+  // 兼容旧版本的 wroteBy：同一楼里 AI 与界面各写各的
+  files.set(
+    'tests/来源.test.cjs',
+    `const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { card, eraChat } = require('./helpers.cjs');
+const { wroteBy } = card('共享/来源.ts');
+test('来源', async () => {
+  const seen = [];
+  const paths = ['主角.金币', '主角', '主角.体力', '主角.标签', '世界.天气'];
+  const hook = ({ commands }) => {
+    seen.push(paths.map(p => [wroteBy(commands, 'text', p), wroteBy(commands, 'api', p)].map(Number).join('')));
+  };
+  const env = eraChat().create_chat({ hooks: [['来源', hook, 0]] });
+  env.send('assistant', '<VariableInsert>{"主角":{"金币":1,"体力":2,"标签":[]},"世界":{"天气":"晴"}}</VariableInsert>');
+  await env.sync();
+  env.send('assistant', '<VariableEdit>{"主角":{"金币":"+=1"}}</VariableEdit><VariablePatch>[{"op":"insert","path":"/主角/标签/-","value":"累"}]</VariablePatch>');
+  await env.sync();
+  await env.push_op(1, { type: 'edit', data: { 主角: { 体力: 9 } } });
+  await env.sync();
+  assert.deepEqual(seen.at(-1), ['10', '11', '01', '10', '00']);
+});
+`,
+  );
+
+  // 放在 node_modules 下面，小卡里的 require('typescript') 等才找得到本仓库的依赖
+  const base = path.join(ROOT, 'node_modules', '.cache');
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'era-doc-card-'));
+  try {
+    for (const [name, code] of files) {
+      const file = path.join(dir, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, code);
+    }
+    const run = heron => {
+      const env = { ...process.env, ERA_HERON_DIR: heron };
+      delete env.NODE_TEST_CONTEXT; // 否则子进程以为自己是嵌套的测试，什么也不跑
+      const args = ['--test', '--test-reporter=tap', ...(heron ? ['tests/'] : ['tests/规则.test.cjs'])];
+      const { status, stdout } = spawnSync(process.execPath, args, { cwd: dir, env, encoding: 'utf8' });
+      const count = name => Number(stdout.match(new RegExp(`^# ${name} (\\d+)$`, 'm'))?.[1]);
+      return { status, stdout, pass: count('pass'), skipped: count('skipped') };
+    };
+    const full = run(ROOT);
+    assert.equal(full.status, 0, full.stdout);
+    assert.equal(full.skipped, 0);
+    assert.ok(full.pass >= 1);
+    const alone = run('');
+    assert.equal(alone.status, 0, alone.stdout);
+    assert.deepEqual([alone.pass, alone.skipped], [2, 1], '找不到 ERA-Heron 时只跳过需要它的那一项');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

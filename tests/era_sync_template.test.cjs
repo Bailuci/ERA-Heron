@@ -3,6 +3,7 @@
  * 日期：2026-11-26 至 2026-11-27
  * 目的：测试母版同步脚本（scripts/sync-template.cjs）：生成结果没有本仓库专有路径、母版改写规则全部匹配、默认不写入
  *       2026-11-27 同步可选条目“ERA 表达式规则”的原文
+ *       2026-12-27 制卡流程的 references 分册一起同步
  * 原项目：RockingSisyphus/ERA-EfficientRollbackArchitecture，修改记录见仓库根目录的 更新日志.md
  */
 // 运行方式: node --test tests/era_sync_template.test.cjs
@@ -37,6 +38,7 @@ test('生成结果：母版改写规则全部匹配，没有本仓库专有路�
     '初始模板/ERA角色卡/新建为src文件夹中的文件夹/世界书/ERA/变量操作规则.txt',
     '初始模板/ERA角色卡/新建为src文件夹中的文件夹/世界书/ERA/表达式规则.txt',
     '.agents/skills/era-character-card/SKILL.md',
+    '.agents/skills/era-character-card/references/规则、条目与测试.md',
   ]) {
     assert.ok(targets.includes(target), target);
   }
@@ -44,6 +46,13 @@ test('生成结果：母版改写规则全部匹配，没有本仓库专有路�
   const skill = outputs.find(output => output.target.endsWith('SKILL.md')).text;
   const version = require('../package.json').version;
   assert.ok(skill.includes(`ERA-Heron@v${version}/artifact/bundle.js`), '导入地址使用当前版本');
+  const doc08 = outputs.find(output => output.source === 'doc/08-动态提示词.md').text;
+  const link = doc08.match(/\]\(([^)]*规则、条目与测试\.md)\)/)[1];
+  assert.equal(
+    path.posix.join('docs/era', link),
+    '.agents/skills/era-character-card/references/规则、条目与测试.md',
+    '指向分册的链接在母版里有效',
+  );
 });
 
 test('路径改写：链接、文字路径、URL 与“来自 ERA-Heron 的”说明', () => {
